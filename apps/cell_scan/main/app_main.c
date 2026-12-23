@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-23: integrated SH1107 OLED dynamic LTE meter and boot auto-lock. */
 /* cell_scan: receive only. Lists the LTE cells the board hears (scan.c) and measures the board's crystal against
  * them; console commands on the "scan" task (core 1). */
 #include <inttypes.h>

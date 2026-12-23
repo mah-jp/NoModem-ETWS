@@ -1,3 +1,4 @@
+# Modified by Masahiko Ohkubo (mah-jp) on 2026-12-23: added oled_meter.c and esp_driver_gpio for SH1107 OLED meter.
 set(repo ${CMAKE_CURRENT_LIST_DIR}/../../..)
 
 # The console (app_main.c, on apps/lab_shell.c), the scan (scan.c) and the cell search (pss.c, sss.c, synth.c and

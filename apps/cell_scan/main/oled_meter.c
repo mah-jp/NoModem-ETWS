@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Copyright (C) 2026 Masahiko Ohkubo (mah-jp). Created on 2026-12-23. */
 /* Dynamic LTE Signal & SNR Waveform Meter (v3) for M5Stack Unit OLED (SH1107, 128x64, I2C 0x3C)
  * on Seeed Studio XIAO ESP32S3 Plus (D4=GPIO5, D5=GPIO6; auto-detects SDA/SCL polarity).
  * Uses zero-overhead software open-drain I2C + PSRAM framebuffer so internal DRAM stays free for LTE SDR. */

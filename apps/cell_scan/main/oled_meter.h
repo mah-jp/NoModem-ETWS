@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Copyright (C) 2026 Masahiko Ohkubo (mah-jp). Created on 2026-12-23. */
 #ifndef OLED_METER_H
 #define OLED_METER_H
 

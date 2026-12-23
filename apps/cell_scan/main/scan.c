@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-23: resolved cherry-pick merge (c5a12a7 + 8b96fce) and integrated
+ * SH1107 OLED meter hooks, thermal-drift window, and temporal-diversity lock retries. */
 /* The scan: per 100 kHz raster point PSS rounds (cell_search.h), SSS for the cell id, then per normal-CP cell
  * the MIB (width, ports, SFN) and for FDD SIB1 (PLMNs, TAC, cell identity, band). Receive only. */
 #include <errno.h>
