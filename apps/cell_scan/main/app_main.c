@@ -17,6 +17,7 @@
 #include "lab_shell.h"
 #include "lte_phy_internal.h"
 #include "scan.h"
+#include "oled_meter.h"
 #include "sdr_os.h"
 
 #define SCAN_CORE 1
@@ -151,6 +152,8 @@ static bool run(char **w, int n)
 	else if (!strcmp(w[0], "lock") && (n == 2 || n == 3))
 		scan_lock(mhz_to_khz(w[1]), n == 3 ? atoi(w[2]) : -1, g_stored ? 3 : CS_SHIFTS_WIDE);
 	else if (!strcmp(w[0], "xtal")) cmd_xtal(w, n);
+	else if (!strcmp(w[0], "oled") && n == 2 && !strcmp(w[1], "rot")) oled_meter_toggle_flip();
+	else if (!strcmp(w[0], "oled") && n == 2 && !strcmp(w[1], "test")) oled_meter_test_pattern();
 	else if (!strcmp(w[0], "selftest")) scan_selftest();
 	else if (!strcmp(w[0], "diag") && n == 2) { /* one raster point, every step printed; the crystal is not stored */
 		const int32_t k = mhz_to_khz(w[1]), r[1][2] = {{k, k}};
@@ -193,6 +196,21 @@ static void scan_task(void *arg)
 	if (rc != 0) P("cell_scan: start failed (%d)\n", rc);
 	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], lock <MHz> [PCI], xtal [clear], "
 	       "timescan, time, selftest, diag <MHz>\n", (long)ppb, g_stored ? "stored" : "not measured yet");
+	oled_meter_init();
+	if (rc == 0 && oled_meter_ready()) {
+		oled_meter_splash(ppb, g_stored, "AUTO LOCK 2550.6M");
+		bool cancel = false;
+		for (int i = 0; i < 20; i++) {
+			if (sdr_console_getc() >= 0) { cancel = true; break; }
+			sdr_sleep_ms(100);
+		}
+		if (!cancel && OLED_AUTOLOCK_KHZ > 0) {
+			P("oled: auto-locking %ld.%ld MHz (press any key for lte> shell)\n",
+			  (long)(OLED_AUTOLOCK_KHZ / 1000), (long)((OLED_AUTOLOCK_KHZ % 1000) / 100));
+			scan_lock(OLED_AUTOLOCK_KHZ, -1, g_stored ? 6 : CS_SHIFTS_WIDE);
+			oled_meter_splash(ppb, g_stored, "SHELL MODE (lte>)");
+		}
+	}
 	static const struct lab_shell shell = {build_stamp, no_sim, sim_none, sim_clear, run};
 	lab_shell_run(&shell);
 }

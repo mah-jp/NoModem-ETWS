@@ -15,6 +15,7 @@
 
 #include "lte_phy_internal.h"
 #include "scan.h"
+#include "oled_meter.h"
 #include "lte20.h"
 #include "sdr_os.h"
 
@@ -466,28 +467,70 @@ void scan_lock(int32_t khz, int pci, int shifts)
 		P("lock: %ld kHz is out of the radio's range\n", (long)khz);
 		return;
 	}
+	if (shifts < 6) shifts = 6; /* +-29.3 kHz window to track crystal thermal drift */
 	P("lock: %ld.%ld MHz, a line about every second; any key stops\n", (long)(khz / 1000), (long)(khz % 1000 / 100));
 	while (sdr_console_getc() >= 0) {
 	}
-	for (int s = 0; s < 600 && sdr_console_getc() < 0; s++) {
+	oled_meter_lock_reset(khz);
+	int verified_pcis[4] = {-1, -1, -1, -1};
+	int verified_count = 0;
+	bool stop = false;
+	for (int s = 0; !stop && sdr_console_getc() < 0; s++) {
 		const int64_t t = esp_timer_get_time();
-		struct cell f[6];
-		const int n = pss_round(khz, shifts, f, 6);
-		int b = -1;
-		for (int i = 0; i < n; i++)
-			if ((pci < 0 || f[i].pci == pci) && (b < 0 || f[i].signal_db > f[b].signal_db)) b = i;
-		if (b < 0) {
-			P("lock: no cell%s\n", pci < 0 ? "" : " with this PCI");
-		} else if (!real_cell(&f[b])) {
-			P("lock: PCI %3d here is an image of a cell 16, 32 or 48 MHz away\n", f[b].pci);
-		} else {
+		struct cell best_cell = {0};
+		int status = 0; /* 0: no cell, 1: valid cell, 2: image */
+		for (int try_i = 0; try_i < 4; try_i++) {
+			if (try_i > 0) {
+				if (esp_timer_get_time() - t > 650000) break;
+				if (sdr_console_getc() >= 0) {
+					stop = true;
+					break;
+				}
+				sdr_sleep_ms(75);
+				if (sdr_console_getc() >= 0) {
+					stop = true;
+					break;
+				}
+			}
+			struct cell f[6];
+			const int n = pss_round(khz, shifts, f, 6);
+			int b = -1;
+			for (int i = 0; i < n; i++)
+				if ((pci < 0 || f[i].pci == pci) && (b < 0 || f[i].signal_db > f[b].signal_db)) b = i;
+			if (b < 0) continue;
+			bool known = false;
+			for (int k = 0; k < verified_count; k++) {
+				if (verified_pcis[k] == f[b].pci) {
+					known = true;
+					break;
+				}
+			}
+			if (known || real_cell(&f[b])) {
+				if (!known && verified_count < 4) verified_pcis[verified_count++] = f[b].pci;
+				best_cell = f[b];
+				status = 1;
+				break;
+			}
+			best_cell = f[b];
+			status = 2;
+		}
+		if (stop) break;
+		if (status == 1) {
 			char bar[21];
-			const int k = (int)fmaxf(0.0f, fminf(20.0f, f[b].snr_db));
+			const int k = (int)fmaxf(0.0f, fminf(20.0f, best_cell.snr_db));
 			memset(bar, '#', (size_t)k);
 			memset(bar + k, '.', (size_t)(20 - k));
 			bar[20] = 0;
-			P("lock: PCI %3d signal %6.1f dB (relative) SNR %5.1f dB [%s] offset %+6.0f Hz\n", f[b].pci,
-			  f[b].signal_db, f[b].snr_db, bar, f[b].cfo_hz);
+			P("lock: PCI %3d signal %6.1f dB (relative) SNR %5.1f dB [%s] offset %+6.0f Hz\n", best_cell.pci,
+			  best_cell.signal_db, best_cell.snr_db, bar, best_cell.cfo_hz);
+			oled_meter_lock_update(khz, best_cell.pci, best_cell.signal_db, best_cell.snr_db,
+			                       best_cell.cfo_hz, esp_sdr_get_freq_corr_ppb(), true);
+		} else if (status == 2) {
+			P("lock: PCI %3d here is an image of a cell 16, 32 or 48 MHz away\n", best_cell.pci);
+			oled_meter_lock_update(khz, -1, -99.0f, 0.0f, 0.0f, esp_sdr_get_freq_corr_ppb(), false);
+		} else {
+			P("lock: no cell%s\n", pci < 0 ? "" : " with this PCI");
+			oled_meter_lock_update(khz, pci, -99.0f, 0.0f, 0.0f, esp_sdr_get_freq_corr_ppb(), false);
 		}
 		const int64_t left = 1000000 - (esp_timer_get_time() - t);
 		if (left > 0) sdr_sleep_us((uint32_t)left);
@@ -509,6 +552,10 @@ static void plmns(const struct cell *c, char *s, size_t size)
 
 void scan_print(const struct cell *c, int n)
 {
+	int best = -1;
+	for (int i = 0; i < n; i++) if (best < 0 || c[i].snr_db > c[best].snr_db) best = i;
+	oled_meter_scan_done(n, best >= 0 ? c[best].khz : 0, best >= 0 ? c[best].pci : -1,
+	                     best >= 0 ? c[best].snr_db : 0.0f);
 	const struct cell *const base = c;
 	P("\n   MHz   band  PCI  type  width   ports  signal (dB, relative)  SNR (dB)  details\n");
 	for (int i = 0; i < n; i++, c++) {
