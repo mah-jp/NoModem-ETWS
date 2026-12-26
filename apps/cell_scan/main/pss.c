@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-25: allocate read-only PSS reference spectra g_p in SPIRAM
+ * on ESP32-S3 to preserve contiguous internal DRAM blocks. */
 /* PSS search (36.211 6.11.1.1) at 1 MS/s: the three roots against a decimated burst at every lag over +-53.7 kHz,
  * as FFT correlations (the offsets: the reference spectrum moved by 5 bins, 4.88 kHz); then a direct refinement at
  * the winner (block phases: the offset to tens of Hz). Plain C: the same file runs in the PC test. */
@@ -7,6 +9,10 @@
 #include <string.h>
 
 #include "cell_search.h"
+
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
 
 void fft1024_fwd(float *data); /* lte_phy (esp-dsp radix 4): forward, in place, natural order */
 
@@ -41,8 +47,20 @@ int pss_init(void)
 {
 	if (g_p) return 0;
 	/* The S3 FFT kernel's 64-bit loads drop the low address bits: its buffers must be 8-byte aligned (malloc: 4). */
+#ifdef ESP_PLATFORM
+	/* g_p (24 KB) is read-only after init and hits L1 D-cache; place it in PSRAM so internal DRAM stays intact. */
+	g_p = heap_caps_aligned_alloc(16, sizeof(float) * 2 * 3 * nfft, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+	if (!g_p) {
+		g_p = heap_caps_aligned_alloc(16, sizeof(float) * 2 * 3 * nfft, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+	}
+	g_w = heap_caps_aligned_alloc(16, sizeof(float) * 6 * nfft, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+	if (!g_w) {
+		g_w = heap_caps_aligned_alloc(16, sizeof(float) * 6 * nfft, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+	}
+#else
 	g_p = aligned_alloc(16, sizeof(float) * 2 * 3 * nfft);
 	g_w = aligned_alloc(16, sizeof(float) * 6 * nfft);
+#endif
 	if (!g_p || !g_w) {
 		pss_free();
 		return -1;

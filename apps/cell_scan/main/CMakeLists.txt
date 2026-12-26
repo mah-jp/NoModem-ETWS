@@ -1,11 +1,20 @@
 # Modified by Masahiko Ohkubo (mah-jp) on 2026-12-23: added oled_meter.c and esp_driver_gpio for SH1107 OLED meter.
+# Modified by Masahiko Ohkubo (mah-jp) on 2026-12-24: added ETWS decoder/RX, U132 buzzer, BOOT button,
+# sim trigger, radio arbiter, NVS config/rule, and async Home Assistant / Web API client sources and REQUIRES.
+# Modified by Masahiko Ohkubo (mah-jp) on 2026-12-25: added etws_uart.c for external UART NDJSON bridge output;
+# removed unused Wi-Fi/lwIP/HTTP/TLS components in 2-chip mode to preserve internal DRAM for LTE SDR scan_init().
+# Modified by Masahiko Ohkubo (mah-jp) on 2026-12-25: added autoscan.c for Japanese LTE band autoscan mode.
 set(repo ${CMAKE_CURRENT_LIST_DIR}/../../..)
 
 # The console (app_main.c, on apps/lab_shell.c), the scan (scan.c) and the cell search (pss.c, sss.c, synth.c and
 # sib1.c: plain C, also built on the PC).
-idf_component_register(SRCS "app_main.c" "scan.c" "bands.c" "pss.c" "sss.c" "synth.c" "sib1.c" "sib16.c" "oled_meter.c" "../../lab_shell.c"
+idf_component_register(SRCS "app_main.c" "cell_scan_cli.c" "scan.c" "bands.c" "autoscan.c" "pss.c" "sss.c" "synth.c" "sib1.c" "sib16.c"
+                            "oled_meter.c" "etws_decode.c" "etws_rx.c" "buzzer_u132.c" "etws_button.c"
+                            "etws_sim.c" "radio_arbiter.c" "etws_config.c" "etws_rule.c" "etws_api.c"
+                            "etws_dispatcher.c" "etws_uart.c" "../../lab_shell.c"
                        INCLUDE_DIRS "." "../.."
-                       REQUIRES esp_sdr sdr_os lte_phy lte20 board_xtal esp_timer esp_driver_gpio)
+                       REQUIRES esp_sdr sdr_os lte_phy lte20 board_xtal esp_timer esp_driver_gpio
+                                esp_driver_ledc nvs_flash)
 # lte_phy_internal.h (the PHY worker's start) is not in lte_phy's public include folder.
 target_include_directories(${COMPONENT_LIB} PRIVATE ${repo}/components/lte_phy)
 set_source_files_properties(pss.c sss.c synth.c PROPERTIES COMPILE_OPTIONS "-O2;-ffast-math")

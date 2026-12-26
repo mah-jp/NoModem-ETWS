@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-24: extended struct sib1_info with ETWS/CMAS schedules, si_value_tag, and tdd_config. */
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-25: added scan_progress_cb_t, scan_run_opts_t, and scan_run_ex(). */
 /* cell_scan: the scan (scan.c) and SIB1's fields (sib1.c). */
 #ifndef SCAN_H_
 #define SCAN_H_
@@ -18,6 +20,10 @@ struct sib1_info {
 	bool barred, tdd;
 	int utc_schedule_result;
 	struct sib16_schedule utc_schedule;
+	bool has_sib10, has_sib11, has_sib12;
+	struct sib16_schedule sib10_schedule, sib11_schedule, sib12_schedule;
+	uint8_t si_value_tag;
+	int tdd_config; /* -1 for FDD, 0..6 for TDD */
 };
 int sib1_cell(const uint8_t *b, int size, struct sib1_info *out);
 
@@ -42,6 +48,17 @@ struct cell {
 #define SCAN_XTAL_MAX_PPB 25000 /* boards are about 10 ppm off; beyond 25 the raster point may be the wrong one */
 /* Scan [lo, hi] kHz ranges on the 100 kHz raster; the cells (by frequency) into out, their count. The PSS search
  * spans +-shifts x 4.9 kHz (CS_SHIFTS_WIDE: an unknown crystal) and narrows once a MIB gives the crystal. */
+typedef bool (*scan_progress_cb_t)(int32_t khz, int cells_found, int pct,
+                                   bool band_boundary, void *ctx);
+
+typedef struct {
+	bool evict_weakest; /* true: when n == max, replace weakest via autoscan_cell_compare() */
+	scan_progress_cb_t progress_cb;
+	void *cb_ctx;
+} scan_run_opts_t;
+
+int scan_run_ex(const int32_t (*ranges)[2], int nranges, int shifts, struct cell *out, int max,
+                const scan_run_opts_t *opts, bool *cancelled_out);
 int scan_run(const int32_t (*ranges)[2], int nranges, int shifts, struct cell *out, int max);
 /* Signal meter: a line per PSS round (about a second) for cell pci (-1: the strongest) at khz until a key comes. */
 void scan_lock(int32_t khz, int pci, int shifts);

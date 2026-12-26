@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Based on ESPARGOS esp-sdr (github.com/ESPARGOS/esp-sdr), via the esp-sdr-zephyr port; rewritten and extended here. */
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-24: added esp_sdr_suspend() and esp_sdr_resume_radio() for Wi-Fi time-multiplexing. */
 
 /* ESP-SDR: raw I/Q receive and transmit on the ESP32-S3 Wi-Fi radio (port of ESPARGOS esp-sdr, plus transmit).
  * Both directions share the radio, LO and dump banks: one user at a time, all calls may sleep. */
@@ -34,6 +35,14 @@ enum esp_sdr_rate {
 
 /** Bring the radio up and tune the default frequency (safe to repeat). 0, -ENODEV (no Wi-Fi driver), -EIO. */
 int esp_sdr_init(void);
+
+/** Suspend SDR capture and release the Wi-Fi PHY refcount so esp_wifi can temporarily take ownership of the radio.
+ * Static dump banks remain reserved; 0 on success. */
+int esp_sdr_suspend(void);
+
+/** Re-acquire the Wi-Fi PHY refcount, reset cached RFPLL fast-lock words, and restore the saved RX front-end
+ * configuration (frequency, offset, crystal correction, gain, and LPF). 0 or negative errno. */
+int esp_sdr_resume_radio(void);
 
 /* true once esp_sdr_init() has brought the radio up. Read only (diagnostics that need the radio). */
 extern bool esp_sdr_ready;

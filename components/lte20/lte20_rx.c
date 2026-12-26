@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-24: added lte20_rx_common_block() supporting SI-RNTI (0xFFFF) and P-RNTI (0xFFFE). */
 /*
  * Radio side of the 20 MHz receiver: tune (LO, +-9 MHz low-pass, fixed gain); sync (frame and SFN from the
  * carrier centre with the 10 MHz code at 16 MS/s); capture (control or gapless subframe at 40 MS/s, timed by the
@@ -239,14 +240,23 @@ int lte20_rx_block(struct lte20_cell *cell, uint32_t sf_abs, uint16_t rnti, uint
 	return rx_block(cell, sf_abs, &req, out, cap, control);
 }
 
+int lte20_rx_common_block(struct lte20_cell *cell, uint32_t sf_abs, uint16_t rnti, int window_offset,
+			  uint8_t *out, size_t cap, struct lte20_control *control)
+{
+	if (rnti != 0xffffU && rnti != 0xfffeU) return -EINVAL;
+	/* For P-RNTI (0xFFFE), RV is fixed to 0 (TS 36.321 5.3.1).
+	 * For SI-RNTI (0xFFFF), use SFN/2 for SIB1 (window_offset < 0) or the SI-window offset. */
+	const unsigned repetition = window_offset < 0 ? (cell->sfn0 + sf_abs / 10U) / 2U : (unsigned)window_offset;
+	const uint8_t rv = rnti == 0xfffeU ? 0U : (uint8_t)lte20_si_rv(repetition);
+	const struct lte20_request req = {
+		.rnti = rnti, .want = LTE20_WANT_DL, .search_si_1c = true,
+		.si_rv = rv,
+	};
+	return rx_block(cell, sf_abs, &req, out, cap, control);
+}
+
 int lte20_rx_si_block(struct lte20_cell *cell, uint32_t sf_abs, int window_offset, uint8_t *out, size_t cap,
 		     struct lte20_control *control)
 {
-	/* For SIB1 use SFN/2, otherwise use the SI-window offset. */
-	const unsigned repetition = window_offset < 0 ? (cell->sfn0 + sf_abs / 10U) / 2U : (unsigned)window_offset;
-	const struct lte20_request req = {
-		.rnti = 0xffff, .want = LTE20_WANT_DL, .search_si_1c = true,
-		.si_rv = (uint8_t)lte20_si_rv(repetition),
-	};
-	return rx_block(cell, sf_abs, &req, out, cap, control);
+	return lte20_rx_common_block(cell, sf_abs, 0xffffU, window_offset, out, cap, control);
 }

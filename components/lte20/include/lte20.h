@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-24: added lte20_rx_common_block() for SI-RNTI and P-RNTI (0xFFFE). */
 /* lte20: the 20 MHz cell (100 PRB, two ports, normal CP, Ng=1), captured at 40 MS/s (6 cycles a
  * sample). `start` is where the subframe's first CP begins, in capture samples. */
 #ifndef LTE20_H_
@@ -169,6 +170,9 @@ int lte20_rx_block(struct lte20_cell *cell, uint32_t sf_abs, uint16_t rnti, uint
  */
 int lte20_rx_si_block(struct lte20_cell *cell, uint32_t sf_abs, int window_offset, uint8_t *out, size_t cap,
 		     struct lte20_control *control);
+/* Read a common-RNTI (SI-RNTI 0xFFFF or P-RNTI 0xFFFE) block with format 1A or 1C (distributed VRB). */
+int lte20_rx_common_block(struct lte20_cell *cell, uint32_t sf_abs, uint16_t rnti, int window_offset,
+			  uint8_t *out, size_t cap, struct lte20_control *control);
 
 
 /* ==== The send side (lte20_ul.c): the 100 PRB uplink on the 10 MHz renderer. ==== */

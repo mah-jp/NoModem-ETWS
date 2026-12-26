@@ -1,3 +1,5 @@
+# Modified by Masahiko Ohkubo (mah-jp) on 2026-12-25: dropped Wi-Fi/lwIP/TLS defaults for 2-chip mode
+# (ATOM Lite handles Wi-Fi & Home Assistant) to keep internal DRAM free for esp_sdr + scan_init()/pss_init().
 # cell_scan: this app's own settings, on top of components/lte_netif/sdkconfig.lte.
 # one factory image that fills the flash (partitions.csv), NVS for the crystal value
 CONFIG_PARTITION_TABLE_CUSTOM=y

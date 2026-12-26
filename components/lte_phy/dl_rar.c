@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-24: accepted P-RNTI (0xFFFE) in common_dl_rnti() and added esp_sdr_common_dl_from_capture(). */
 // Written for this project except rm_isdummy, which follows srsRAN 4G's srsran_rm_turbo_rx (rm_turbo.c).
 // Onboard LTE downlink decoder: 16 MS/s captures resampled to 15.36 MS/s, CP removed, 1024-point FFTs.
 #include <errno.h>
@@ -1612,7 +1613,7 @@ static bool pdcch_candidate(const float *candidate, int aggregation,
 
 static bool common_dl_rnti(uint16_t rnti)
 {
-	return (rnti >= 1 && rnti <= 10) || rnti == 0xffff;
+	return (rnti >= 1 && rnti <= 10) || rnti == 0xffff || rnti == 0xfffe;
 }
 
 static bool decode_localized_1a(const uint8_t bits[dci_bits], bool common, int cce,
@@ -2078,7 +2079,7 @@ static int pdcch_dl_grant(const uint32_t *words, int n, int start, int subframe,
 	bool common = common_dl_rnti(rnti);
 	/* Start the two likely data symbols while CPU0 decodes PCFICH (still valid if the CFI changes). */
 	struct pdsch_fft_job job = {.words = words, .n = n, .start = start, .symbol = 2};
-	bool early_rar = common && rnti != 0xffff;
+	bool early_rar = common && rnti != 0xffff && rnti != 0xfffe;
 	bool submitted = early_rar && submit_prefetch_fft(&job, common);
 	if (FOUR_PORTS) { /* ports 2 and 3 first: their CRS are in symbol 1 */
 		demod_full_symbol(words, n, start, 1, fft, true);
@@ -2136,11 +2137,10 @@ static int pdcch_dl_grant(const uint32_t *words, int n, int start, int subframe,
 	return ret;
 }
 
-DL_COLD int esp_sdr_si_from_capture(const uint32_t *words, int n, int start, int sf,
-			   uint8_t *out, size_t capacity)
+DL_COLD int esp_sdr_common_dl_from_capture(const uint32_t *words, int n, int start, int sf,
+					   uint16_t rnti, uint8_t *out, size_t capacity)
 {
-	if (!words || !out || n <= 0 || sf < 0 || sf > 9) return -EINVAL;
-	const uint16_t rnti = 0xffff;
+	if (!words || !out || n <= 0 || sf < 0 || sf > 9 || !common_dl_rnti(rnti)) return -EINVAL;
 	struct dl_control_crs control = {0};
 #if CONFIG_LTE_PHY_ANY_CELL
 	/* Receive-only builds: no transmit banks; the turbo decoder's own block, made once. */
@@ -2166,6 +2166,12 @@ DL_COLD int esp_sdr_si_from_capture(const uint32_t *words, int n, int start, int
 	ret = pdsch_decode(words, n, start, sf, grant.rb_start, grant.nprb, grant.rv,
 			   cfi, cinit, grant.K, bits, out, &crc, &control);
 	return ret < 0 ? ret : crc ? grant.K / 8 - ESP_SDR_RAR_CRC_BYTES : 0;
+}
+
+DL_COLD int esp_sdr_si_from_capture(const uint32_t *words, int n, int start, int sf,
+			   uint8_t *out, size_t capacity)
+{
+	return esp_sdr_common_dl_from_capture(words, n, start, sf, 0xffffU, out, capacity);
 }
 
 static struct pusch_workspace msg4_turbo_workspace(const uint32_t *words)

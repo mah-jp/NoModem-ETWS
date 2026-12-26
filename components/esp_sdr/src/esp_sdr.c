@@ -1,6 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  * Based on ESPARGOS esp-sdr (github.com/ESPARGOS/esp-sdr), via the esp-sdr-zephyr port; rewritten and extended here.
+ * Modified by Masahiko Ohkubo (mah-jp) on 2026-12-24: added esp_sdr_suspend() and esp_sdr_resume_radio() for Wi-Fi time-multiplexing.
  *
  * Radio core (from esp-sdr receiver.c/chip.h): bring-up, the shared LO and the dump bank.
  */
@@ -235,6 +236,42 @@ int esp_sdr_init(void)
 out:
 	sdr_mutex_unlock(&esp_sdr_lock);
 	return ret;
+}
+
+int esp_sdr_suspend(void)
+{
+	sdr_mutex_lock(&esp_sdr_lock);
+	if (!esp_sdr_ready) {
+		sdr_mutex_unlock(&esp_sdr_lock);
+		return 0;
+	}
+	REG_WRITE(DUMP_CTRL_REG, 0);
+	esp_sdr_ready = false;
+	phy_wifi_enable_set(0);
+	esp_phy_disable(PHY_MODEM_WIFI);
+	sdr_mutex_unlock(&esp_sdr_lock);
+	return 0;
+}
+
+int esp_sdr_resume_radio(void)
+{
+	int ret = 0;
+
+	sdr_mutex_lock(&esp_sdr_lock);
+	if (esp_sdr_ready) {
+		sdr_mutex_unlock(&esp_sdr_lock);
+		return 0;
+	}
+	ret = radio_up();
+	if (ret != 0) {
+		sdr_mutex_unlock(&esp_sdr_lock);
+		return ret;
+	}
+	esp_sdr_fastlock_reset();
+	esp_sdr_rx_prepare();
+	esp_sdr_ready = true;
+	sdr_mutex_unlock(&esp_sdr_lock);
+	return 0;
 }
 
 int esp_sdr_retune(void)

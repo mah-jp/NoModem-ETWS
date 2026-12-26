@@ -1,6 +1,11 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-23: resolved cherry-pick merge (c5a12a7 + 8b96fce) and integrated
  * SH1107 OLED meter hooks, thermal-drift window, and temporal-diversity lock retries. */
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-24: integrated ETWS RX polling, radio arbiter handoff wait,
+ * and physical BOOT button polling in scan_lock(). */
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-25: added SPIRAM fallback for g_x0 in scan_init(),
+ * synced OLED alert MUTED badge with buzzer auto-cutoff state in scan_lock(), and added scan_run_ex()
+ * with weakest-cell eviction, per-point progress/cancel callback, and ppb rollback. */
 /* The scan: per 100 kHz raster point PSS rounds (cell_search.h), SSS for the cell id, then per normal-CP cell
  * the MIB (width, ports, SFN) and for FDD SIB1 (PLMNs, TAC, cell identity, band). Receive only. */
 #include <errno.h>
@@ -16,12 +21,22 @@
 #include <esp_sdr/esp_sdr_rx.h>
 
 #include "lte_phy_internal.h"
+#include "autoscan.h"
 #include "scan.h"
 #include "oled_meter.h"
+#include "buzzer_u132.h"
+#include "etws_rx.h"
+#include "radio_arbiter.h"
 #include "lte20.h"
 #include "sdr_os.h"
 
 #define P sdr_console_printf
+
+etws_rx_ctx_t *cell_scan_etws_rx_ctx(void);
+void cell_scan_poll_button(void);
+
+__attribute__((weak)) etws_rx_ctx_t *cell_scan_etws_rx_ctx(void) { return NULL; }
+__attribute__((weak)) void cell_scan_poll_button(void) {}
 
 extern int32_t esp_sdr_fofs_khz; /* esp_sdr_priv.h: kHz on top of the whole-MHz tune */
 
@@ -33,7 +48,12 @@ static const float raster_half_hz = 50000.0f;
 
 int scan_init(void)
 {
+#ifdef ESP_PLATFORM
+	g_x0 = heap_caps_malloc(sizeof(float) * 4 * 1024, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+	if (!g_x0) g_x0 = heap_caps_malloc(sizeof(float) * 4 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
 	g_x0 = malloc(sizeof(float) * 4 * 1024);
+#endif
 	g_x1 = g_x0 ? g_x0 + 2 * 1024 : NULL;
 	if (!g_x0 || pss_init() != 0) return -ENOMEM;
 	return sdr_phy_worker_start_on(0); /* the SIB1 decoder hands FFTs to the other core */
@@ -386,21 +406,49 @@ static int by_khz(const void *a, const void *b)
 	return x->khz != y->khz ? (x->khz > y->khz) - (x->khz < y->khz) : x->pci - y->pci;
 }
 
-int scan_run(const int32_t (*ranges)[2], int nranges, int shifts, struct cell *out, int max)
+int scan_run_ex(const int32_t (*ranges)[2], int nranges, int shifts, struct cell *out, int max,
+                const scan_run_opts_t *opts, bool *cancelled_out)
 {
+	if (cancelled_out) *cancelled_out = false;
+	if (!out || max <= 0 || (nranges > 0 && !ranges)) return -EINVAL;
+
 	const int64_t t = esp_timer_get_time();
+	const int32_t ppb_entry = esp_sdr_get_freq_corr_ppb();
+	const bool evict = opts && opts->evict_weakest;
+	const scan_progress_cb_t progress_cb = opts ? opts->progress_cb : NULL;
+	void *const cb_ctx = opts ? opts->cb_ctx : NULL;
+
+	int total_points = 0;
+	for (int r = 0; r < nranges; r++) {
+		if (ranges[r][1] >= ranges[r][0]) {
+			total_points += (int)((ranges[r][1] - ranges[r][0]) / 100) + 1;
+		}
+	}
+
 	int n = 0, points = 0, unreachable = 0;
 	for (int r = 0; r < nranges && !scan_time_done(); r++) {
 		P("scan: %ld.%ld - %ld.%ld MHz\n", (long)(ranges[r][0] / 1000), (long)(ranges[r][0] % 1000 / 100),
 		  (long)(ranges[r][1] / 1000), (long)(ranges[r][1] % 1000 / 100));
-		for (int32_t khz = ranges[r][0]; khz <= ranges[r][1] && n < max && !scan_time_done(); khz += 100, points++) {
+		for (int32_t khz = ranges[r][0]; khz <= ranges[r][1] && (evict || n < max) && !scan_time_done();
+		     khz += 100, points++) {
+			if (progress_cb) {
+				const int pct = total_points > 0 ? (int)(((int64_t)points * 100) / total_points) : 100;
+				const bool band_boundary = (khz == ranges[r][0]);
+				if (!progress_cb(khz, n, pct > 100 ? 100 : pct, band_boundary, cb_ctx)) {
+					if (cancelled_out) *cancelled_out = true;
+					(void)esp_sdr_set_freq_corr_ppb(ppb_entry);
+					P("scan: cancelled at %ld.%ld MHz (%d/%d points, %d cells)\n",
+					  (long)(khz / 1000), (long)(khz % 1000 / 100), points, total_points, n);
+					return n;
+				}
+			}
 			if (tune_khz(khz) != 0) {
 				unreachable++;
 				continue;
 			}
 			struct cell found[6];
 			const int k = pss_round(khz, shifts, found, 6);
-			for (int i = 0; i < k && n < max && !scan_time_done(); i++) {
+			for (int i = 0; i < k && (evict || n < max) && !scan_time_done(); i++) {
 				/* A cell far off the LO shows at two raster points: the one nearer its offset 0 stays. */
 				int j = 0;
 				while (j < n && !(out[j].pci == found[i].pci && out[j].layout == found[i].layout &&
@@ -412,6 +460,15 @@ int scan_run(const int32_t (*ranges)[2], int nranges, int shifts, struct cell *o
 				details(&found[i]);
 				if (found[i].weak && !found[i].nprb) continue; /* not confirmed by a MIB */
 				const bool again = j < n;
+				if (!again && n == max) {
+					if (!evict) continue;
+					int w = 0;
+					for (int u = 1; u < max; u++) {
+						if (autoscan_cell_compare(&out[u], &out[w]) < 0) w = u;
+					}
+					if (autoscan_cell_compare(&found[i], &out[w]) <= 0) continue;
+					j = w;
+				}
 				out[j] = found[i];
 				P("scan: cell at %ld.%ld MHz PCI %d%s\n", (long)(khz / 1000), (long)(khz % 1000 / 100),
 				  found[i].pci, found[i].nprb ? "" : " (no MIB)");
@@ -420,7 +477,7 @@ int scan_run(const int32_t (*ranges)[2], int nranges, int shifts, struct cell *o
 					shifts = 3;
 					P("scan: crystal %ld ppb from this cell; offset search now +-15 kHz\n", (long)found[i].ppb);
 				}
-				n += !again;
+				if (!again && n < max) n++;
 			}
 			if (points % 100 == 99) P("scan: %ld.%ld MHz, %d cells\n", (long)(khz / 1000), (long)(khz % 1000 / 100), n);
 		}
@@ -429,6 +486,11 @@ int scan_run(const int32_t (*ranges)[2], int nranges, int shifts, struct cell *o
 	P("scan: %d points (%d not tunable), %d cells, %.0f s\n", points, unreachable, n,
 	  (double)(esp_timer_get_time() - t) / 1e6);
 	return n;
+}
+
+int scan_run(const int32_t (*ranges)[2], int nranges, int shifts, struct cell *out, int max)
+{
+	return scan_run_ex(ranges, nranges, shifts, out, max, NULL, NULL);
 }
 
 int scan_xtal_measure(const struct cell *cells, int n, int32_t *ppb, int *which)
@@ -465,6 +527,11 @@ int scan_xtal_measure(const struct cell *cells, int n, int32_t *ppb, int *which)
 
 void scan_lock(int32_t khz, int pci, int shifts)
 {
+	while (!radio_arbiter_is_lte_allowed()) {
+		cell_scan_poll_button();
+		if (sdr_console_getc() >= 0) return;
+		sdr_sleep_ms(50);
+	}
 	if (tune_khz(khz) != 0) {
 		P("lock: %ld kHz is out of the radio's range\n", (long)khz);
 		return;
@@ -474,25 +541,46 @@ void scan_lock(int32_t khz, int pci, int shifts)
 	while (sdr_console_getc() >= 0) {
 	}
 	oled_meter_lock_reset(khz);
+	etws_rx_ctx_t *rx_ctx = cell_scan_etws_rx_ctx();
 	int verified_pcis[4] = {-1, -1, -1, -1};
 	int verified_count = 0;
 	bool stop = false;
+	bool was_suspended = false;
 	for (int s = 0; !stop && sdr_console_getc() < 0; s++) {
+		if (!radio_arbiter_is_lte_allowed()) {
+			was_suspended = true;
+			cell_scan_poll_button();
+			if (sdr_console_getc() >= 0) {
+				stop = true;
+				break;
+			}
+			sdr_sleep_ms(50);
+			continue;
+		}
+		if (was_suspended) {
+			was_suspended = false;
+			(void)tune_khz(khz);
+		}
 		const int64_t t = esp_timer_get_time();
 		struct cell best_cell = {0};
 		int status = 0; /* 0: no cell, 1: valid cell, 2: image */
+		radio_arbiter_lte_set_busy(true);
 		for (int try_i = 0; try_i < 4; try_i++) {
+			if (!radio_arbiter_is_lte_allowed()) break;
 			if (try_i > 0) {
 				if (esp_timer_get_time() - t > 650000) break;
+				cell_scan_poll_button();
 				if (sdr_console_getc() >= 0) {
 					stop = true;
 					break;
 				}
 				sdr_sleep_ms(75);
+				cell_scan_poll_button();
 				if (sdr_console_getc() >= 0) {
 					stop = true;
 					break;
 				}
+				if (!radio_arbiter_is_lte_allowed()) break;
 			}
 			struct cell f[6];
 			const int n = pss_round(khz, shifts, f, 6);
@@ -516,8 +604,12 @@ void scan_lock(int32_t khz, int pci, int shifts)
 			best_cell = f[b];
 			status = 2;
 		}
+		radio_arbiter_lte_set_busy(false);
 		if (stop) break;
+		if (!radio_arbiter_is_lte_allowed()) continue;
 		if (status == 1) {
+			best_cell.khz = khz;
+			best_cell.band = scan_band(khz, best_cell.layout >= CS_TDD_NORMAL);
 			char bar[21];
 			const int k = (int)fmaxf(0.0f, fminf(20.0f, best_cell.snr_db));
 			memset(bar, '#', (size_t)k);
@@ -525,18 +617,51 @@ void scan_lock(int32_t khz, int pci, int shifts)
 			bar[20] = 0;
 			P("lock: PCI %3d signal %6.1f dB (relative) SNR %5.1f dB [%s] offset %+6.0f Hz\n", best_cell.pci,
 			  best_cell.signal_db, best_cell.snr_db, bar, best_cell.cfo_hz);
+			if (oled_meter_is_alert_active()) {
+				oled_meter_etws_set_muted(!buzzer_u132_is_active());
+			}
 			oled_meter_lock_update(khz, best_cell.pci, best_cell.signal_db, best_cell.snr_db,
 			                       best_cell.cfo_hz, esp_sdr_get_freq_corr_ppb(), true);
+			cell_scan_poll_button();
+			if (rx_ctx && radio_arbiter_is_lte_allowed()) {
+				const int64_t elapsed_ms = (esp_timer_get_time() - t) / 1000;
+				const int64_t budget_ms = 900 - elapsed_ms;
+				if (budget_ms >= 80) {
+					radio_arbiter_lte_set_busy(true);
+					(void)etws_rx_poll(rx_ctx, khz, &best_cell, budget_ms);
+					radio_arbiter_lte_set_busy(false);
+					cell_scan_poll_button();
+				}
+			}
 		} else if (status == 2) {
 			P("lock: PCI %3d here is an image of a cell 16, 32 or 48 MHz away\n", best_cell.pci);
+			if (oled_meter_is_alert_active()) {
+				oled_meter_etws_set_muted(!buzzer_u132_is_active());
+			}
 			oled_meter_lock_update(khz, -1, -99.0f, 0.0f, 0.0f, esp_sdr_get_freq_corr_ppb(), false);
 		} else {
 			P("lock: no cell%s\n", pci < 0 ? "" : " with this PCI");
+			if (oled_meter_is_alert_active()) {
+				oled_meter_etws_set_muted(!buzzer_u132_is_active());
+			}
 			oled_meter_lock_update(khz, pci, -99.0f, 0.0f, 0.0f, esp_sdr_get_freq_corr_ppb(), false);
 		}
-		const int64_t left = 1000000 - (esp_timer_get_time() - t);
-		if (left > 0) sdr_sleep_us((uint32_t)left);
+		for (;;) {
+			cell_scan_poll_button();
+			if (sdr_console_getc() >= 0) {
+				stop = true;
+				break;
+			}
+			if (!radio_arbiter_is_lte_allowed()) {
+				break;
+			}
+			const int64_t left_us = 1000000 - (esp_timer_get_time() - t);
+			if (left_us <= 0) break;
+			const uint32_t chunk_ms = left_us > 50000 ? 50U : (uint32_t)((left_us + 999) / 1000);
+			sdr_sleep_ms(chunk_ms);
+		}
 	}
+	radio_arbiter_lte_set_busy(false);
 	P("lock: stopped\n");
 }
 
@@ -555,7 +680,7 @@ static void plmns(const struct cell *c, char *s, size_t size)
 void scan_print(const struct cell *c, int n)
 {
 	int best = -1;
-	for (int i = 0; i < n; i++) if (best < 0 || c[i].snr_db > c[best].snr_db) best = i;
+	if (autoscan_select_best_cell(c, n, &best) != 0) best = -1;
 	oled_meter_scan_done(n, best >= 0 ? c[best].khz : 0, best >= 0 ? c[best].pci : -1,
 	                     best >= 0 ? c[best].snr_db : 0.0f);
 	const struct cell *const base = c;

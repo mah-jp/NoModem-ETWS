@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-24: added esp_sdr_common_dl_from_capture() declaration for P-RNTI (0xFFFE). */
 #ifndef ESP_SDR_DL_DECODE_H
 #define ESP_SDR_DL_DECODE_H
 #include <stdbool.h>
@@ -138,6 +139,9 @@ bool esp_sdr_prach_format0_opportunity(unsigned index, unsigned sfn, unsigned su
 /* Read a CRC-checked localized format 1A SI-RNTI transmission. */
 int esp_sdr_si_from_capture(const uint32_t *words, int n, int start, int sf,
 			   uint8_t *out, size_t capacity);
+/* Read a CRC-checked localized format 1A common-RNTI (SI-RNTI 0xFFFF, P-RNTI 0xFFFE, RA-RNTI 1..10) transmission. */
+int esp_sdr_common_dl_from_capture(const uint32_t *words, int n, int start, int sf,
+				   uint16_t rnti, uint8_t *out, size_t capacity);
 void esp_sdr_dl_set_pci(int pci);
 int esp_sdr_dl_sync_timing(const uint32_t* words, int n, int* slot16_out);
 int esp_sdr_dl_refine_cp(const uint32_t *words, int n, int nominal);

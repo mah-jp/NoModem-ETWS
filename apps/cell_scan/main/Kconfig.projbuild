@@ -1,7 +1,177 @@
+# Modified by Masahiko Ohkubo (mah-jp) on 2026-12-24: added ETWS monitoring, buzzer/button GPIO, Wi-Fi,
+# Home Assistant / Web API, and time-window rule Kconfig options.
+# Modified by Masahiko Ohkubo (mah-jp) on 2026-12-25: added external UART NDJSON bridge output options.
+# Modified by Masahiko Ohkubo (mah-jp) on 2026-12-25: added ETWS_BOOT_LOCK_MODE choice (AUTOSCAN vs FIXED).
 menu "cell_scan"
     config CELL_SCAN_RX_ONLY
         bool
         default y
         help
             Marks a receive-only image (scripts/lab/fly.sh SCAN=1 flies it without the lab cell or a SIM).
+
+    menu "ETWS Disaster Alert & Home Assistant Integration"
+        config ETWS_MONITOR_ENABLE
+            bool "Enable ETWS disaster alert monitoring and auto-lock on boot"
+            default y
+            help
+                When enabled, cell_scan automatically enters the configured boot lock mode
+                (even in headless mode without an OLED) and monitors LTE Paging / SIB10 / SIB11 / SIB12.
+
+        choice ETWS_BOOT_LOCK_MODE
+            prompt "Default boot lock mode (when ETWS_MONITOR_ENABLE=y)"
+            default ETWS_BOOT_MODE_AUTOSCAN
+            help
+                AUTOSCAN scans Japan's tunable LTE bands on every power-on, picks the
+                strongest signal, persists it to NVS, and monitors it.
+                FIXED immediately locks onto ETWS_AUTOLOCK_KHZ (e.g. 2550.6 MHz).
+                Can be switched at runtime via 'etws lock mode <autoscan|fixed>'.
+            config ETWS_BOOT_MODE_AUTOSCAN
+                bool "Auto scan Japanese LTE bands on boot"
+            config ETWS_BOOT_MODE_FIXED
+                bool "Fixed frequency lock on boot"
+        endchoice
+
+        config ETWS_AUTOLOCK_KHZ
+            int "Auto-lock LTE frequency at boot (kHz, 0 to disable)"
+            range 0 3000000
+            default 2550600
+            help
+                Default LTE carrier frequency in kHz for boot auto-lock (e.g. 2550600 for 2550.6 MHz).
+                In FIXED mode, set to 0 to stay in the interactive lte> shell on boot.
+                In AUTOSCAN mode, set to 0 to disable fixed-frequency fallback if no cells are found.
+
+        config ETWS_BUZZER_GPIO
+            int "M5STACK-U132 passive buzzer SIG GPIO"
+            range 0 48
+            default 4
+            help
+                GPIO connected to M5STACK-U132 SIG (default GPIO4 = XIAO D3).
+                Avoid strapping pin GPIO3 (D2).
+
+        config ETWS_BUZZER_MAX_SEC
+            int "Maximum continuous buzzer alarm duration (seconds)"
+            range 1 300
+            default 30
+            help
+                Hardware safety limit for continuous alarm playback before automatic mute.
+
+        config ETWS_BUZZER_DEFAULT_VOL
+            int "Default buzzer volume (1..10, 3 = mild indoor level)"
+            range 1 10
+            default 3
+            help
+                Initial PWM duty-scaled loudness level (1 = 0.5% softest, 3 = 2.5% mild default,
+                10 = 50% maximum). Can be changed and persisted to NVS via 'buzzer vol <1..10>'.
+
+        config ETWS_SCAN_BEEP_ENABLE
+            bool "Play gentle buzzer cues on scan start and completion"
+            default y
+            help
+                Plays a soft single pip ("Pi!") when a cell scan starts and a soft
+                double pip ("Pi! Pi!") when the scan completes without cancellation.
+                Uses half the emergency alarm duty cycle and scales with buzzer volume.
+
+        config ETWS_BUTTON_GPIO
+            int "BOOT / Acknowledge button GPIO (active-low)"
+            range 0 48
+            default 0
+            help
+                Active-low push button GPIO (default GPIO0 = onboard BOOT button).
+                Short press mutes/clears active alert; long press (>=2s) injects simulated ETWS earthquake.
+
+        config ETWS_REMOTE_ACK_GPIO
+            int "Remote ACK input GPIO from ATOM Lite (active-low, default 44 = XIAO D7, -1 to disable)"
+            range -1 48
+            default 44
+            help
+                Active-low 3.3 V input GPIO connected to ATOM Lite Grove White (G32).
+                When ATOM Lite sends a short LOW pulse on button press, XIAO mutes the
+                U132 buzzer and restores the OLED meter screen. Set to -1 to disable.
+
+        config ETWS_UART_ENABLE
+            bool "Enable external UART NDJSON bridge output (for ATOM Lite / Core 2)"
+            default y
+            help
+                Emits single-line 3.3 V 8N1 UART NDJSON events on ETWS_UART_TX_GPIO whenever an
+                ETWS alert, ack, or ping occurs. Ideal for a 2-chip split where XIAO ESP32S3 Plus
+                handles continuous LTE reception and an external M5Stack ATOM Lite handles Wi-Fi
+                and Home Assistant API calls.
+
+        config ETWS_UART_TX_GPIO
+            int "External UART TX GPIO (default 43 = XIAO D6, -1 to disable)"
+            range -1 48
+            default 43
+            help
+                GPIO used for software-timed 8N1 UART TX output (default GPIO43 = XIAO D6 / U0TXD).
+                Connect only TX -> RX and common GND to the external board; never bridge 5V when
+                both boards are USB-powered.
+
+        config ETWS_UART_BAUD
+            int "External UART baud rate"
+            range 9600 460800
+            default 115200
+            help
+                Baud rate for external UART NDJSON bridge output (default 115200).
+
+        config ETWS_WIFI_SSID
+            string "Default Wi-Fi STA SSID (can be overridden in NVS via 'etws wifi')"
+            default ""
+
+        config ETWS_WIFI_PASS
+            string "Default Wi-Fi STA Password (can be overridden in NVS via 'etws wifi')"
+            default ""
+
+        config ETWS_WIFI_CONNECT_TIMEOUT_MS
+            int "Wi-Fi connect timeout during radio handoff (ms)"
+            range 500 60000
+            default 8000
+
+        config ETWS_API_ENABLE
+            bool "Enable Home Assistant / Web API dispatch on ETWS alert"
+            default n
+
+        config ETWS_API_URL
+            string "Default Web API / Home Assistant endpoint URL"
+            default "http://homeassistant.local:8123/api/services/light/turn_on"
+
+        config ETWS_API_BEARER_TOKEN
+            string "Default Bearer token (can be overridden in NVS via 'etws api token')"
+            default ""
+
+        config ETWS_API_PAYLOAD_TEMPLATE
+            string "Default JSON payload template"
+            default "{\"entity_id\":\"light.living_room\"}"
+
+        config ETWS_API_TIMEOUT_MS
+            int "HTTP request timeout (ms)"
+            range 200 30000
+            default 5000
+
+        config ETWS_API_HTTPS_ENABLE
+            bool "Enable HTTPS (TLS) certificate bundle attachment for API calls"
+            default n
+            help
+                Keep disabled (n) for plain LAN HTTP (http://<host>:8123) to stay well within
+                radio_guard.ld static IRAM/DRAM limits. Enable only if ESP_HTTP_CLIENT_ENABLE_HTTPS=y
+                is also set in menuconfig and TLS is required.
+
+        config ETWS_RULE_TIME_ENABLE
+            bool "Enable local time-of-day window filter for Web API dispatch"
+            default n
+
+        config ETWS_RULE_START_MIN
+            int "Time window start minute of day (0..1439, default 1080 = 18:00)"
+            range 0 1439
+            default 1080
+
+        config ETWS_RULE_END_MIN
+            int "Time window end minute of day (0..1439, default 480 = 08:00)"
+            range 0 1439
+            default 480
+
+        config ETWS_RULE_TZ_OFFSET_MIN
+            int "Timezone offset from UTC in minutes (default 540 = JST +09:00)"
+            range -720 840
+            default 540
+    endmenu
 endmenu

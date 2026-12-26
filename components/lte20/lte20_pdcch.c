@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-24: enabled P-RNTI (0xFFFE) in TDD, distributed 1A, and 1C paths. */
 /* The control region of one 20 MHz subframe: CRS, PCFICH, PHICH, then the PDCCH search (formats 0/1A, and 2 in
  * the UE space) with tail-biting Viterbi; only candidates whose CCEs all carry power are decoded. */
 #include <errno.h>
@@ -462,14 +463,14 @@ static void set_distributed_prbs(struct lte20_dl_grant *g, const struct lte20_vr
 	}
 }
 
-/* 36.212 5.3.3.1.3, format 1A. Distributed allocation is supported for SI-RNTI. */
+/* 36.212 5.3.3.1.3, format 1A. Distributed allocation is supported for SI-RNTI and P-RNTI. */
 static bool parse_1a(const uint8_t *b, uint16_t rnti, int cce, int level, struct lte20_dl_grant *g)
 {
 	uint32_t start, len;
 	const int r = L20_RIV_BITS, harq_bits = l20_tdd ? 4 : 3;
 	const int ndi = 7 + r + harq_bits;
 
-	if (b[0] != 1U || (b[1] != 0U && rnti != 0xffffU)) return false;
+	if (b[0] != 1U || (b[1] != 0U && rnti != 0xffffU && rnti != 0xfffeU)) return false;
 	if (riv_to_rb(field(b + 2, r), (uint32_t)L20_NPRB, &start, &len)) return false;
 	memset(g, 0, sizeof(*g));
 	if (b[1] != 0U) {
@@ -505,7 +506,7 @@ static bool parse_1a(const uint8_t *b, uint16_t rnti, int cce, int level, struct
 }
 
 /* TS 36.212 5.3.3.1.4 and TS 36.213 7.1.7.2.3. */
-static bool parse_1c(const uint8_t *b, unsigned rv, int cce, int level, struct lte20_dl_grant *g)
+static bool parse_1c(const uint8_t *b, uint16_t rnti, unsigned rv, int cce, int level, struct lte20_dl_grant *g)
 {
 	static const uint16_t tbs_bits[32] = {
 		40, 56, 72, 120, 136, 144, 176, 208, 224, 256, 280, 296, 328, 336, 392, 488,
@@ -521,7 +522,7 @@ static bool parse_1c(const uint8_t *b, unsigned rv, int cce, int level, struct l
 
 	memset(g, 0, sizeof(*g));
 	g->format = 3;
-	g->rnti = 0xffff;
+	g->rnti = rnti;
 	g->cce = (uint8_t)cce;
 	g->aggregation = (uint8_t)level;
 	g->modulation = 2;
@@ -631,7 +632,7 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 	out->phich = -1;
 	cs->valid = false;
 	if (ret != 0 || sf > 9U || req == NULL) return ret != 0 ? ret : -EINVAL;
-	if (l20_tdd && (req->rnti != 0xffff || req->want != LTE20_WANT_DL)) return -ENOTSUP;
+	if (l20_tdd && ((req->rnti != 0xffffU && req->rnti != 0xfffeU) || req->want != LTE20_WANT_DL)) return -ENOTSUP;
 	cs->shift = l20_shift(span, start);
 	cs->start = start;
 	cs->sf = sf;
@@ -726,7 +727,7 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 	}
 	rate_order(dci_bits + 16, s->order[0]);
 	rate_order(dci2_bits + 16, s->order[1]);
-	const bool search_si_1c = req->search_si_1c && req->rnti == 0xffffU && req->si_rv < 4;
+	const bool search_si_1c = req->search_si_1c && (req->rnti == 0xffffU || req->rnti == 0xfffeU) && req->si_rv < 4;
 	const int dci1c_bits = lte20_dci_1c_riv_bits(L20_NPRB) + 5 + (L20_NPRB >= 50);
 	if (search_si_1c) rate_order(dci1c_bits + 16, s->order[2]);
 	if (have2) l20_fft_wait();
@@ -807,7 +808,7 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 		}
 		if (search_si_1c && want_dl && !out->dl_found &&
 		    decode(s, list[i].cce, list[i].level, dci1c_bits, bits, &rnti, l20.trace) && rnti == req->rnti)
-			out->dl_found = parse_1c(bits, req->si_rv, list[i].cce, list[i].level, &out->dl);
+			out->dl_found = parse_1c(bits, rnti, req->si_rv, list[i].cce, list[i].level, &out->dl);
 		if (two && job.trace == NULL && !out->dl_found &&
 		    decode(s, list[i].cce, list[i].level, dci2_bits, bits, &rnti, l20.trace)) {
 			if (rnti == req->rnti && parse_2(bits, rnti, list[i].cce, list[i].level, &out->dl)) {
