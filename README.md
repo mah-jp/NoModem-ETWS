@@ -2,7 +2,7 @@
 
 # NoModem-ETWS
 
-**ESP32-S3 SDR Receive-Only LTE Earthquake & Tsunami Warning System (ETWS / CMAS) Receiver**  
+**ESP32-S3 SDR Receive-Only LTE Emergency Alert (ETWS / CMAS) Receiver for Japan**  
 **& SH1107 OLED / Buzzer / M5Stack ATOM Lite Wi-Fi & Home Assistant Bridge**
 
 ![ESP32-S3](https://img.shields.io/badge/chip-ESP32--S3_(Receive--Only)-blue)
@@ -21,6 +21,15 @@ Passively monitors commercial 4G LTE broadcast channels (Paging `P-RNTI 0xFFFE` 
 - **2-chip split architecture:** Offloads Wi-Fi, NTP, overnight time-window rules, and Home Assistant integration to an `M5Stack ATOM Lite`, so the ESP32-S3 receiver never pauses LTE monitoring for Wi-Fi switching.
 
 This repository is based on [jonathanmuller/NoModem](https://github.com/jonathanmuller/NoModem) (original README: [README.upstream.md](README.upstream.md)) and [KuriGohan-Kamehameha/NoModem](https://github.com/KuriGohan-Kamehameha/NoModem) (TDD / distributed SI extensions). `components/` and `third_party/` are **kept frozen as the NoModem core**, while ETWS features are isolated under `apps/` (details in [docs/upstream_diff.md](docs/upstream_diff.md), in Japanese).
+
+> [!IMPORTANT]
+> **Target Region — Pre-Configured for Japan by Default:**  
+> While the underlying 3GPP TS 36.331 / TS 23.038 `Paging` / `SIB10` / `SIB11` / `SIB12` UPER & CBS decoder (`apps/cell_scan/main/etws_decode.c`) follows international standards, **this firmware is pre-configured out of the box for commercial 4G LTE networks in Japan**:
+> - **Boot `AUTOSCAN` band table (`autoscan.c`):** Scans Japanese LTE allocations only — Band 41 (`2545–2645 MHz`), Band 1 (`2110–2170 MHz`), and upper Band 3 (`1840–1880 MHz`), with a `2550.6 MHz` fallback.
+> - **Clock & overnight rule defaults (`atom_bridge_core.h` / `Kconfig.projbuild`):** Defaults to **JST (`UTC+09:00`, `tz_offset_min = 540`)** and `ntp.nict.jp` (with `pool.ntp.org` fallback).
+> - **OLED character rendering (`oled_font_jp.h`):** Supports ASCII plus half-width Katakana with a Japanese JMA/FDMA disaster Kanji-to-Katakana dictionary (full UTF-8 text is still emitted over UART NDJSON).
+>
+> *To experiment outside Japan (on any LTE carrier within the ESP32-S3 SDR's `1840–2780 MHz` tuning range), run a manual `scan`, lock to your local carrier via `etws lock mode fixed` + `etws lock freq <MHz>`, and adjust `tz_offset_min` in `apps/atom_lite_bridge/atom_bridge_core.h` (or disable the time window via `window off`).*
 
 ---
 

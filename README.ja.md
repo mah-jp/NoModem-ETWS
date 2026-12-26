@@ -22,6 +22,10 @@
 
 本リポジトリは [jonathanmuller/NoModem](https://github.com/jonathanmuller/NoModem)（元の README: [README.upstream.md](README.upstream.md)）および TDD / 分散 SI 拡張を含む [KuriGohan-Kamehameha/NoModem](https://github.com/KuriGohan-Kamehameha/NoModem) をベースにしています。`components/` および `third_party/` は **NoModem コア領域として原則凍結** し、ETWS 関連の開発は `apps/` 配下へ分離しています（詳細は [docs/upstream_diff.md](docs/upstream_diff.md)）。
 
+> [!NOTE]
+> **対象地域（既定値：日本国内向け構成）：**  
+> 3GPP TS 36.331 / TS 23.038 準拠の `Paging` / `SIB10` / `SIB11` / `SIB12` デコーダ本体（`apps/cell_scan/main/etws_decode.c`）は国際標準仕様ですが、**起動時の `AUTOSCAN` バンド表（`autoscan.c`：国内 B41 / B1 / B3 上半）・タイムゾーン既定値（JST `UTC+09:00`, `tz_offset_min = 540`）・OLED 災害漢字→半角カタカナ辞書（`oled_font_jp.h`）は日本の商用 4G LTE 網向けに初期設定** されています（海外の `1840–2780 MHz` 圏で実験する場合は、手動 `scan` ＋ `etws lock mode fixed` / `etws lock freq <MHz>` と `atom_bridge_core.h` の `tz_offset_min` 変更または `window off` で利用可能です）。
+
 ---
 
 ## ⚠️ 作業前に必読（電波法・技適・破損防止）
