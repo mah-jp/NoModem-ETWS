@@ -46,7 +46,7 @@
 
 ## 2. ブレッドボード不要の配線手順（U006 ＋ Grove–デュポン変換ケーブル）
 
-![NoModem ETWS 案B（U006＋ATOM Lite・ブレッドボード不要）実体配線図](img/etws_wiring_u006_atom.png)
+![NoModem ETWS 案B（U006＋ATOM Lite・ブレッドボード不要）実体配線図](img/etws_wiring_u006_atom.ja.png)
 
 > *※上図はベクター実体配線図で、**常設運用時（2.4 節：XIAO の USB-C 1 本のみで全体給電、U006 ポート3 ↔ ATOM Lite の赤 `5V` 接続状態）** を示しています。2台同時に USB-C を挿す初期書き込み時（2.2 節の表）のみ、その赤 `5V` デュポン接続を外して絶縁してください。通電前には必ず下記のケーブル表および XIAO 裏面シルク印字（`5V`, `GND`, `D3`, `D4`, `D5`, `D6`, `D7`）で実配線を確認してください。ブレッドボードを使う場合の旧イメージは [etws_wiring_photo.png](img/etws_wiring_photo.png) を参照できます。*
 

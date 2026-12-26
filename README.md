@@ -127,7 +127,7 @@ Builds with no external libraries (uses only standard Arduino-ESP32 libraries). 
 # Official M5Stack board package:
 arduino-cli compile --fqbn m5stack:esp32:m5stack_atom apps/atom_lite_bridge
 arduino-cli upload  --fqbn m5stack:esp32:m5stack_atom -p /dev/ttyUSB0 apps/atom_lite_bridge          # Linux example
-# arduino-cli upload  --fqbn m5stack:esp32:m5stack_atom -p /dev/cu.usbserial-XXXXXXXX apps/atom_lite_bridge  # macOS example
+# arduino-cli upload --fqbn m5stack:esp32:m5stack_atom -p /dev/cu.usbserial-XXXXXXXX apps/atom_lite_bridge  # macOS example
 
 # Example FQBN when using Espressif's esp32 core: esp32:esp32:m5stack-atom
 ```

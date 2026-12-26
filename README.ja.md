@@ -75,7 +75,7 @@
 
 ## Step 1: 配線手順（ブレッドボード不要）
 
-![NoModem-ETWS 2台分離構成（U006＋ATOM Lite・ブレッドボード不要）配線イメージ](docs/img/etws_wiring_u006_atom.png)
+![NoModem-ETWS 2台分離構成（U006＋ATOM Lite・ブレッドボード不要）配線イメージ](docs/img/etws_wiring_u006_atom.ja.png)
 
 > ※上図は **常設運用時（XIAO ESP32S3 Plus の USB-C 1箇所のみで全体給電）** の実体配線図です。通電前には必ず下表と XIAO 裏面シルク印字（`5V`, `GND`, `D3`, `D4`, `D5`, `D6`, `D7`）で実配線を確認してください。なお `D2 (GPIO3)` は JTAG ストラッピングピンのため未使用です。
 
@@ -127,7 +127,7 @@ idf.py -p /dev/ttyACM0 flash monitor          # Linux 例
 # M5Stack 公式ボード定義の場合:
 arduino-cli compile --fqbn m5stack:esp32:m5stack_atom apps/atom_lite_bridge
 arduino-cli upload  --fqbn m5stack:esp32:m5stack_atom -p /dev/ttyUSB0 apps/atom_lite_bridge          # Linux 例
-# arduino-cli upload  --fqbn m5stack:esp32:m5stack_atom -p /dev/cu.usbserial-XXXXXXXX apps/atom_lite_bridge  # macOS 例
+# arduino-cli upload --fqbn m5stack:esp32:m5stack_atom -p /dev/cu.usbserial-XXXXXXXX apps/atom_lite_bridge  # macOS 例
 
 # Espressif esp32 コアを使う場合の FQBN 例: esp32:esp32:m5stack-atom
 ```
