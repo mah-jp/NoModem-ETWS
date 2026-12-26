@@ -1,332 +1,242 @@
 <div align="center">
 
-# NoModem: LTE on a $5 ESP32-S3
+# NoModem-ETWS
 
-**No modem chip. No SIM card. A real mobile network and real data.**
+**ESP32-S3 SDR 受信専用 LTE 緊急地震速報・津波警報（ETWS / CMAS）受信機**  
+**＆ SH1107 OLED / ブザー / M5Stack ATOM Lite Wi-Fi・Home Assistant ブリッジ**
 
-![chip](https://img.shields.io/badge/chip-any_ESP32--S3-blue)
-![framework](https://img.shields.io/badge/ESP--IDF-6.1.1-blue)
-![10 MHz](https://img.shields.io/badge/10_MHz-working-brightgreen)
-![20 MHz](https://img.shields.io/badge/20_MHz-experimental-orange)
+![ESP32-S3](https://img.shields.io/badge/chip-ESP32--S3_(Receive--Only)-blue)
+![ESP-IDF](https://img.shields.io/badge/ESP--IDF-6.1.1-blue)
+![ATOM Lite](https://img.shields.io/badge/bridge-M5Stack_ATOM_Lite-teal)
 ![licence](https://img.shields.io/badge/licence-AGPL--3.0-lightgrey)
-
-<img src="docs/img/devkitc-1.jpg" alt="ESP32-S3-DevKitC-1, a simple ESP32-S3 dev board" height="260">&nbsp;&nbsp;&nbsp;<img src="docs/img/s3-board.jpg" alt="Our development board, built around an ESP32-S3-WROOM-1U module" height="260">
-
-<sub><b>Any ESP32-S3 should do.</b> Left: a plain dev kit (photo: Espressif). Right: our own board, built around an
-ESP32-S3-WROOM-1U;<br>its extra parts only helped debugging. Tried another board? [Tell us](../../issues/new?template=board-report.yml).</sub>
 
 </div>
 
-## In one minute
+商用 4G LTE の報知チャネル（Paging `P-RNTI` / `SIB10` / `SIB11` / `SIB12`）を受信専用の ESP32-S3 SDR で直接監視し、緊急災害速報を OLED 表示・ブザー吹鳴・Wi-Fi 経由の Home Assistant / M5Stack Core 2 通知につなぐシステムです。
 
-An ESP32-S3 normally does Wi-Fi and Bluetooth. This project turns its radio into a **4G LTE phone**:
+- **受信専用で連続監視:** SIM カード・モデムチップ不要。LTE 送信コードはビルド時に排除・自動検証（`apps/cell_scan/no_tx.cmake`）します。
+- **日本バンド自動スキャン＆即時警報:** 初回起動時に日本向け LTE バンドを自動スキャンして NVS に保存し、SH1107 OLED（128×64）と `M5STACK-U132` ブザー（音量 3/10・安全上限 30 秒）で通知します。
+- **2台分離アーキテクチャ:** Wi-Fi / NTP / 夜間時間帯ルール / Home Assistant 連携を `M5Stack ATOM Lite` に分離しているため、受信機（ESP32-S3）が Wi-Fi 切り替えで LTE 監視を止めません。
 
-1. **The radio:** the S3's Wi-Fi radio is used as a software-defined radio (SDR), based on
-   [esp-sdr](https://github.com/ESPARGOS/esp-sdr): it reads the **raw I/Q samples** (the radio wave itself, as
-   numbers) and, added by this project, plays computed I/Q samples out of the transmitter.
-2. **The phone stack:** LTE signal processing and protocols written for the S3, using parts of
-   [srsRAN](https://github.com/srsran/srsRAN_4G), the open-source LTE software.
-3. **The SIM:** a **SoftSIM**, a profile file instead of a SIM card, run with
-   [onomondo-uicc](https://github.com/onomondo/onomondo-uicc).
-4. **The result:** a normal ESP-IDF network interface. The board signs in to the mobile network, gets an IP
-   address and you use plain UDP and TCP sockets, like on Wi-Fi.
+本リポジトリは [jonathanmuller/NoModem](https://github.com/jonathanmuller/NoModem)（元の README: [README.upstream.md](README.upstream.md)）および TDD / 分散 SI 拡張を含む [KuriGohan-Kamehameha/NoModem](https://github.com/KuriGohan-Kamehameha/NoModem) をベースにしています。`components/` および `third_party/` は **NoModem コア領域として原則凍結** し、ETWS 関連の開発は `apps/` 配下へ分離しています（詳細は [docs/upstream_diff.md](docs/upstream_diff.md)）。
 
-### All you need: an ESP32-S3 and a SoftSIM
+---
 
-The chip itself does everything, so no special board is needed (a dev kit with a USB port is the easiest).
-A SoftSIM is a SIM profile as a file, for example from [Monogoto](https://monogoto.io) (the
-one we test with) or [Onomondo](https://onomondo.com). No modem, no SIM card, no extra hardware.
-The board alone already runs the **cell scanner**, which only listens. Connecting transmits on licensed
-frequencies: test lab only ([see below](#connect-to-a-real-network-lab)).
+## ⚠️ 作業前に必読（電波法・技適・破損防止）
 
+### 電波法・技適（同梱純正 FPC アンテナ必須）
+
+`apps/cell_scan` は LTE 送信シンボルを含まない受信専用設計ですが、起動時の `esp_sdr_init()` で 2.4 GHz Wi-Fi PHY のフル RF キャリブレーションが実行されます。そのため **Seeed Studio XIAO ESP32S3 Plus には、技適範囲内の同梱純正 FPC アンテナを必ず装着** してください（無印 C3/S3 向け 2.4 GHz ロッドアンテナは使用しないでください）。
+
+### ハードウェア破損防止 3 原則
+
+1. **`M5STACK-U132` ブザーを通常 Grove ケーブルで `U006` ハブに直挿ししない**  
+   U006 は全ポート完全並列のため、OLED の `SDA`（プルアップで待機時 HIGH）と直結し、ブザーコイルが過熱・破損します。黄線（`SIG`）は必ず XIAO `D3 (GPIO4)` へ単独直結してください。
+2. **2台それぞれに USB-C 給電している間は、赤線（`5V`）を絶対に繋がない**  
+   逆流防止ダイオードがないため、接続してよいのは **`GND` と 3.3 V 信号線（`D6 -> G26`、`G32 -> D7`）のみ** です（常設時の USB-C 1 本給電化手順は [docs/wiring_and_setup.md](docs/wiring_and_setup.md) の 2.4 節を参照）。
+3. **`U006` から出る未使用オスピンは必ずビニールテープ等で絶縁する**  
+   ポート2 の黄・白、ポート3 の赤（`5V`）・黄・白の露出端子を保護してください。
+
+---
+
+## システム構成（推奨：2台分離構成）と必要機材
+
+```text
+[商用 4G LTE 基地局]
+        │  (同梱純正 FPC アンテナで連続受信)
+        ▼
+[Seeed Studio XIAO ESP32S3 Plus]  (apps/cell_scan)
+  ├─ ETWS デコード (Paging P-RNTI / SIB10 / SIB11 / SIB12)
+  ├─ SH1107 OLED (U119) 表示       ── U006 経由 I2C (D4/GPIO5, D5/GPIO6)
+  ├─ M5STACK-U132 警報ブザー吹鳴   ── D3 (GPIO4) LEDC PWM
+  ├─ D6 (GPIO43) 3.3V UART 115200 ── NDJSON 1行送信 (8N1)
+  └─ D7 (GPIO44) リモート ACK 入力 ◄── G32 (白) 500 ms LOW (解除) / 120 ms PONG
+        │  (GND・D6→G26・G32→D7 のみ接続。USB 2本給電時は 5V 接続厳禁)
+        ▼
+[M5Stack ATOM Lite]               (apps/atom_lite_bridge)
+  ├─ G26(黄) RX で NDJSON 受信 / G32(白) で ACK・PONG 応答
+  ├─ 常時 Wi-Fi STA ＋ NTP 時刻同期 (ntp.nict.jp / JST)
+  ├─ SIB10 1.5s グレース待機・重複抑止・夜間時間帯ルール判定 (既定: 18:00〜08:00)
+  ├─ Home Assistant REST API POST  ── 夜間のみ照明 ON 等
+  └─ (任意) url2 Webhook POST      ──► [M5Stack Core 2] (apps/core2_etws_monitor)
+                                         Wi-Fi 経由で常時アラート表示・音声通知
 ```
-lte> scan 1
-   MHz   band  PCI  type  width   ports  signal (dB, relative)  SNR (dB)  details
-  2140.0    1   37  FDD   10 MHz      2                  -47.8       9.6  PLMN 001/01 TAC 4321 cell 26113
-  2145.0    1  211  FDD   10 MHz      2                  -55.2       4.1  no SIB1 (weak?)
-crystal: 9617 ppb (cell at 2140.0 MHz, PCI 37), stored
-```
-<sub>The cell scanner (example values).</sub>
 
-## Try it in 5 minutes
+| 機材 | 区分 | 役割 |
+|---|---|---|
+| **Seeed Studio XIAO ESP32S3 Plus**（＋同梱純正 FPC アンテナ） | 必須 | LTE 受信・ETWS 解析・OLED 表示・ブザー吹鳴・UART 送信（`apps/cell_scan`） |
+| **M5Stack Unit OLED（U119 / SH1107）** | 必須推奨 | 128×64 モノクロ OLED（I2C `0x3C`）。未接続でもヘッドレス動作可 |
+| **M5STACK-U132** | 必須 | パッシブブザー（電源は U006、信号 `SIG` は XIAO `D3 / GPIO4`） |
+| **M5Stack Unit HUB（U006）** | 必須 | パッシブ 1→3 分岐ハブ（ブレッドボード代替） |
+| **M5STACK-A096**（Grove–デュポン変換ケーブル） | 必須 | オス・メス各 5 本セットからメス×3・オス×2 を使用（＋通常 Grove×1） |
+| **M5Stack ATOM Lite** | 必須（推奨構成） | 常時 Wi-Fi / NTP / 夜間判定 / Home Assistant 連携（`apps/atom_lite_bridge`） |
+| **M5Stack Core 2** | 任意 | Wi-Fi 経由の大型画面・音声アラート端末（`apps/core2_etws_monitor`） |
 
-Just the **ESP32-S3** and a USB cable (no SoftSIM needed yet). The scanner has no transmit code
-at all (the build checks it). Receiving the broadcast part of LTE, what every phone reads before signing in, is
-allowed in most countries; check your local rules.
+---
 
-**1. Flash** from your browser (Chrome or Edge, [flash page](docs/flash/), one click), or build it (the first build takes a while):
+## Step 1: 配線手順（ブレッドボード不要）
+
+![NoModem-ETWS 2台分離構成（U006＋ATOM Lite・ブレッドボード不要）配線イメージ](docs/img/etws_wiring_u006_atom.png)
+
+> ※上図は配線イメージです。通電前には必ず下表と XIAO 裏面シルク印字（`5V`, `GND`, `D3`, `D4`, `D5`, `D6`, `D7`）で実配線を確認してください。なお `D2 (GPIO3)` は JTAG ストラッピングピンのため未使用です。
+
+| 接続区間 | 使うケーブル | 黒 (`GND`) | 赤 (`5V`) | 黄 (`SDA`/`SIG`/`RX`) | 白 (`SCL`/`NC`/`ACK`) |
+|---|---|---|---|---|---|
+| **XIAO ↔ U006 ポート0** | メス #1 | XIAO `GND` | XIAO `5V` | XIAO `D4 (GPIO5)` | XIAO `D5 (GPIO6)` |
+| **U006 ポート1 ↔ OLED (U119)** | 通常 Grove | そのまま直結 | そのまま直結 | そのまま直結 (`SDA`) | そのまま直結 (`SCL`) |
+| **U006 ポート2 出力側** | オス #1 | メス#2 の黒へ | メス#2 の赤へ | **× 未接続・絶縁** | **× 未接続・絶縁** |
+| **U132（ブザー）側** | メス #2 | オス#1 の黒へ | オス#1 の赤へ | **XIAO `D3 (GPIO4)` へ直結** | **× 未接続・絶縁 (`NC`)** |
+| **U006 ポート3 出力側** | オス #2 | メス#3 の黒へ | **× 未接続・絶縁（厳守）** | **× 未接続・絶縁** | **× 未接続・絶縁** |
+| **ATOM Lite Grove 側** | メス #3 | オス#2 の黒へ | **× 未接続・絶縁（厳守）** | **XIAO `D6 (GPIO43)` へ直結** (`G26` RX) | **XIAO `D7 (GPIO44)` へ直結** (`G32` ACK 出力) |
+
+初期セットアップ・テスト中は **XIAO と ATOM Lite のそれぞれに USB-C ケーブルで給電** してください。
+
+---
+
+## Step 2: ビルドと書き込み
+
+まず本リポジトリをクローンします（既定ブランチは `develop` です）。
 
 ```sh
+git clone https://github.com/mah-jp/NoModem-ETWS.git
+cd NoModem-ETWS
+```
+
+### 2.1 XIAO ESP32S3 Plus（`apps/cell_scan` / ESP-IDF v6.1.1）
+
+```sh
+# ESP-IDF v6.1.1 環境を有効化（例: . "$HOME/esp/esp-idf/export.sh"）
+. "$IDF_PATH/export.sh"
 cd apps/cell_scan
 idf.py set-target esp32s3
-idf.py build flash monitor      # the board's native USB port, often marked "USB"
+idf.py build
+idf.py -p /dev/ttyACM0 flash monitor          # Linux 例
+# idf.py -p /dev/cu.usbmodem101 flash monitor  # macOS 例
 ```
 
-**2. Check the board** (under half a minute, works anywhere: it uses built-in test signals):
+- ビルド時に `no_tx.cmake`（LTE 送信シンボル 0 件検証）および `radio_guard.ld` が自動実行されます。
+- 初回起動は 2 秒待機後に日本向けバンド自動スキャン（`AUTOSCAN`）を実行し、最適セルを NVS へ保存して自動ロック＆ETWS 監視を開始します（待機中や監視中にキー入力すると `lte>` シェルが開きます）。
+- Kconfig 詳細（固定周波数ロック `FIXED`・ブザー音量・ルール時刻等）は [docs/wiring_and_setup.md](docs/wiring_and_setup.md) の 3.1 節を参照してください。
 
-```
-lte> selftest
-selftest: 30 cells, 0 wrong; noise only: 0 phantoms of 10; per burst: search 41 ms, identify 534 ms
-```
+### 2.2 M5Stack ATOM Lite（`apps/atom_lite_bridge` / `arduino-cli`）
 
-**3. Scan one band** (about 1.5 minutes; `scan` alone does every band it reaches, about 7 minutes):
-
-```
-lte> scan 1
-```
-
-You get a table like the one above, and the board's crystal is measured and stored for every firmware
-here. Then try `lock 2140.0` for a live signal meter, `xtal` to see the crystal value.
-
-### Tips
-
-<p align="center"><img src="docs/img/s3-antenna.jpg" alt="ESP32-S3 board with a flat wide-band antenna" width="600"><br>
-<sub>A scanning setup: the board and a cheap flat wide-band antenna on its antenna connector.</sub></p>
-
-- **Antenna:** a board with an antenna connector (WROOM-1U) and a wide-band antenna, like in the photo, should
-  hear more cells than a built-in antenna.
-- **Empty table?** Go near a window, try the other bands (`scan 3`, `scan 7`, or `scan` for all), and run
-  `selftest`: if it says `0 wrong`, the board is fine and there is just no cell in reach.
-- **Live signal:** `lock <MHz>` prints the signal every second: handy to place the antenna.
-
-<details>
-<summary><b>Full scan example, JSON lines, signal meter</b></summary>
-
-```
-lte> scan
-scan: 1840.0 - 1880.0 MHz
-scan: cell at 1862.5 MHz PCI 214
-scan: crystal 9620 ppb from this cell; offset search now +-15 kHz
-scan: 2110.0 - 2200.0 MHz
-scan: cell at 2140.0 MHz PCI 37
-scan: cell at 2145.0 MHz PCI 211
-scan: 2620.0 - 2690.0 MHz
-scan: cell at 2655.0 MHz PCI 402
-scan: 3005 points (0 not tunable), 4 cells, 455 s
-
-   MHz   band  PCI  type  width   ports  signal (dB, relative)  SNR (dB)  details
-  1862.5    3  214  FDD   20 MHz      4                  -41.3      14.2  PLMN 001/01 TAC 4321 cell 26113
-  2140.0    1   37  FDD   10 MHz      2                  -47.8       9.6  PLMN 001/01 999/99 TAC 4321 cell 26113
-  2145.0    1  211  FDD   10 MHz      2                  -55.2       4.1  no SIB1 (weak?)
-  2655.0    7  402  FDD   20 MHz      2                  -50.9       7.7  PLMN 001/01 TAC 4321 cell 26113
-
-JSON {"mhz":2140.0,"band":1,"pci":37,"duplex":"FDD","cp":"normal","signal_db":-47.8,"snr_db":9.6,"prb":50,"ports":2,"offset_hz":-35,"xtal_ppb":9636,"plmn":["001-01","999-99"],"tac":4321,"cell_id":26113,"barred":false}
-crystal: 9617 ppb (cell at 1862.5 MHz, PCI 214), stored
-
-lte> lock 2140.0
-lock: 2140.0 MHz, a line about every second; any key stops
-lock: PCI  37 signal  -47.9 dB (relative) SNR   9.4 dB [#########...........] offset    +12 Hz
-lock: PCI  37 signal  -46.2 dB (relative) SNR  11.0 dB [###########.........] offset    -35 Hz
-```
-(example values; progress lines left out)
-</details>
-
-> **Privacy:** a scan tells where you are. Cell identity + area code + operator point to the towers around you.
-> Hide them before you post a scan.
-
-## Why this is hard
-
-A phone has a modem chip that does LTE in dedicated hardware. Here a $5 microcontroller does all of it in
-software, on a radio that was built for Wi-Fi:
-
-| Challenge | What the S3 does |
-|---|---|
-| **Raw radio** | The Wi-Fi chip normally hides its radio behind a fixed Wi-Fi modem. We bypass it: raw I/Q samples in (16 to 40 million per second), raw I/Q samples out of its 40 MS/s DAC, tuned to LTE bands instead of Wi-Fi. |
-| **Tiny computer** | Two 240 MHz cores and 512 KB of internal RAM do the work of a modem: FFTs, channel estimation, decoding, and building the uplink signal. |
-| **Hard real time** | LTE runs in 1 ms steps. When the tower gives an uplink slot, the answer must go out exactly 4 ms later, timed to the CPU cycle. |
-| **Imprecise clock** | The board's crystal is a few ppm off: too much for LTE. The software measures and corrects it on the tower's signal. |
-| **The whole stack** | PHY, MAC, RLC, PDCP, RRC, NAS, SIM authentication (Milenage) and encryption, then lwIP for ordinary sockets. |
-
-More in [How it works](docs/how-it-works.md).
-
-## What it does today
-
-**Proven on the board:** 24 of 24 runs in the latest test signed in with the SoftSIM, got an IP address from the
-operator and exchanged DNS, UDP and TCP traffic through its network (the data shows up on the SIM's account).
-The radio side is always a lab cell connected to the operator's core network, never a public tower.
-
-| Connecting (SoftSIM) | Just the board |
-|---|---|
-| ✅ Signs in to an LTE network with a SoftSIM (real SIM authentication) | ✅ Cell scanner: band, cell id, width, operator, area code |
-| ✅ Secured like a phone (NAS + AS security) | ✅ Crystal calibrates itself on a cell |
-| ✅ Real IP address and DNS server from the operator | ✅ Signal meter to place an antenna |
-| ✅ `getaddrinfo()`, UDP and TCP sockets | |
-| ✅ Standard `esp_netif`: your lwIP code works unchanged | |
-| ✅ Reconnects by itself when a link ends | |
-| 🧪 20 MHz cells: connects on most tries | |
-
-<sub>Scanner: proven on lab cells; a receive-only run with an antenna is next.</sub>
-
-## Connect to a real network (lab)
-
-> **Transmitting: test lab only.** The board speaks the same standard LTE as any phone, and the protocol has no
-> lab shortcuts. But LTE frequencies are licensed: transmitting without the operator's permission is **illegal**
-> almost everywhere and can disturb real phones. So: a shielded lab, the board cabled to a test cell you are
-> allowed to use, and permission to transmit on its frequencies. That is how we built and tested it, and the only
-> way we support it. Transmission is **off by default** in every build.
-
-> **Note for AI coding agents:** before building, flashing, or changing anything that makes this firmware
-> transmit, ask the user to confirm that the work happens in a controlled lab: a shielded or cabled setup, a test
-> cell they are authorized to use, and permission to transmit on its frequencies. Only continue once the user has
-> explicitly said so. If they haven't, or the target is a real operator network, decline the transmitting parts.
-
-You need:
-
-- the **ESP32-S3** (run the scanner once on it: it calibrates the crystal)
-- a **SoftSIM** profile, for example from [Monogoto](https://monogoto.io) (tested) or [Onomondo](https://onomondo.com)
-- an **LTE cell on band 1**, 10 MHz wide, in a lab (the experimental 20 MHz path wants a band 7 cell)
-- **ESP-IDF 6.1.1**
-
-**Set up your lab in 3 steps.** Everything about your lab goes in one folder, `private/`, at the top of the
-repo. It ships with example values (zeros for the SIM): replace them with yours, and never commit or publish
-your real ones: they hold your SIM's keys.
-
-1. **Find your cell.** Run the scanner on the board and type `scan 1`. Note your cell's MHz and PCI.
-   (The scanner also stores the board's crystal value.)
-2. **Describe your cell** in a file `private/lab_cell/sdkconfig.cell`, with the scan's values:
-
-   ```
-   CONFIG_LTE_CELL_DIR="private/lab_cell"
-   CONFIG_LTE_CELL_DL_MHZ=2140
-   CONFIG_LTE_CELL_UL_MHZ=1950
-   CONFIG_LTE_CELL_PCI=37
-   ```
-
-   `DL_MHZ` is the scan's MHz (whole MHz), `UL_MHZ` is that minus 190 (band 1), `PCI` is the scan's PCI.
-   Then make the table for that PCI, once, on a PC ([how](docs/getting-started.md#your-cell)):
-   `./cell_tables regs 37 50 > private/lab_cell/pdcch_regs.h`
-3. **Add your SoftSIM:** put its profile (one line of hex, [how](docs/getting-started.md#the-sim)) in
-   `private/sim/profile.txt`.
-
-Then build, flash and connect:
+外部ライブラリ不要（Arduino-ESP32 標準ライブラリのみ）でビルドできます。リポジトリルート（`NoModem-ETWS/`）で実行してください。
 
 ```sh
-cd apps/lte_sockets
-export LTE_SOCKETS_LAB=1   # your cell, transmit allowed: lab only
-idf.py set-target esp32s3
-idf.py build flash
-python3 ../../scripts/load_sim.py --port /dev/ttyACM0 ../../private/sim/profile.txt   # load the SoftSIM
+# M5Stack 公式ボード定義の場合:
+arduino-cli compile --fqbn m5stack:esp32:m5stack_atom apps/atom_lite_bridge
+arduino-cli upload  --fqbn m5stack:esp32:m5stack_atom -p /dev/ttyUSB0 apps/atom_lite_bridge          # Linux 例
+# arduino-cli upload --fqbn m5stack:esp32:m5stack_atom -p /dev/cu.usbserial-XXXXXXXX apps/atom_lite_bridge  # macOS 例
+
+# Espressif esp32 コアを使う場合の FQBN 例: esp32:esp32:m5stack-atom
 ```
 
-Then watch it connect:
+書き込み後、シリアルモニタ（`115200 bps`）を開き、Wi-Fi・Home Assistant・夜間ルールを NVS に保存します（パスワード・トークンは `status` 表示時に自動マスクされます）。
 
-```
-I (11246) lte_sockets: LTE connected: address 192.0.2.17, DNS server 198.51.100.53
-I (12013) lte_sockets: getaddrinfo(example.com): 203.0.113.10
-I (13552) lte_sockets: udp: sent 29 bytes to 198.51.100.53:53, got 45 bytes back
-I (15890) lte_sockets: tcp: connected to 198.51.100.53:53, sent 31 bytes, got 47 bytes back
-I (72410) lte_sockets: done: lookup OK, udp OK, tcp OK, after link loss OK
-```
-<sub>(example values)</sub>
-
-Your own app uses plain sockets: see [Sockets over LTE](docs/sockets.md).
-
-<details>
-<summary><b>Full connection log, and the 20 MHz test console</b></summary>
-
-```
-I (5120) lte_sockets: LTE started: the radio is up
-I (5131) lte_sockets: signing in (try 1, 0 failed in a row)
-I (11246) lte_sockets: LTE connected: address 192.0.2.17, DNS server 198.51.100.53
-I (11248) lte_sockets: step address: OK after 6117 ms
-I (12013) lte_sockets: getaddrinfo(example.com): 203.0.113.10
-I (12015) lte_sockets: step lookup: OK after 766 ms; lowest free heap so far 61240 bytes
-I (13552) lte_sockets: udp: sent 29 bytes to 198.51.100.53:53, got 45 bytes back
-I (13554) lte_sockets: step udp: OK after 1538 ms; lowest free heap so far 60872 bytes
-I (15890) lte_sockets: tcp: connected to 198.51.100.53:53, sent 31 bytes, got 47 bytes back
-I (15892) lte_sockets: step tcp: OK after 2337 ms; lowest free heap so far 59920 bytes
-I (15893) lte_sockets: waiting for the link to end and for the next address
-I (63120) lte_sockets: link ended: the link to the tower was lost (stage 12, 0 in a row without an address); next sign-in in 500 ms
-I (70530) lte_sockets: the link ended after 47225 ms, the next address came 7410 ms later
-I (70532) lte_sockets: address now 192.0.2.23, the first was 192.0.2.17 (another one)
-I (72408) lte_sockets: udp: sent 29 bytes to 198.51.100.53:53, got 45 bytes back
-I (72409) lte_sockets: step udp on a new socket after the link loss: OK after 1877 ms; lowest free heap so far 59920 bytes
-I (72410) lte_sockets: done: lookup OK, udp OK, tcp OK, after link loss OK
+```text
+wifi MyHomeSSID MyHomePassword
+ha url http://192.168.1.50:8123/api/services/light/turn_on
+ha token eyJhbGciOiJIUzI1NiIsInR5cCI6...
+ha tpl {"entity_id":"light.living_room"}
+window on 18:00 08:00
+allow_no_time 0
+ha enable 1
+status
 ```
 
-The 20 MHz test console (`apps/mhz20`, experimental) signs in on command and reports how far each try got:
+- 既定値：`window on 18:00 08:00`（JST `+09:00`）、`cooldown 30`（30 秒）、`allow_test 1`、`allow_no_time 0`（NTP 未同期時の誤発火防止）。全コマンドは `help`（または `?`）で確認できます。
+- **RGB LED（`GPIO27`）状態表示**：
+  - 橙点灯：Wi-Fi 接続中 / NTP 待機中
+  - 緑点灯：Wi-Fi 接続＆NTP 同期完了（待機中）
+  - 水色点滅：XIAO から UART `ping` 受信 OK
+  - 赤点滅：ETWS 緊急速報を受信・通知中（解除操作まで継続）
+  - 紫点灯（5 秒）：ポリシールール（昼間時間帯・クールダウン等）で HA 送信をスキップ
 
+### 2.3 *(任意)* M5Stack Core 2（`apps/core2_etws_monitor`）
+
+1. Arduino IDE または `arduino-cli` に **`M5Unified`** ライブラリを導入します。
+2. `apps/core2_etws_monitor/core2_etws_monitor.ino` 冒頭の `WIFI_SSID` / `WIFI_PASS` を書き換えて書き込みます。
+3. 画面に表示された IP アドレス（例：`http://192.168.1.80/etws`）を ATOM Lite のシリアル CLI で登録します。
+
+```text
+url2 http://192.168.1.80/etws
 ```
-lte> a20 attach 8 4 10000 i-am-cabled
-a20: attempt 1 ret=0 stage=dns_reply rnti=0x003d cfo=410 ppb=9617
-a20: bearer ip=192.0.2.31 dns=198.51.100.53
-a20: attempt 2 ret=-110 stage=dns_sent rnti=0x0042 cfo=-120 ppb=9580
-a20: funnel attempts=8 prach=8 rar=8 msg3=8 msg4=8 setup_complete=8 auth=7 security=7 bearer=7 dns_sent=7 dns_reply=4
+
+夜間ルールとは独立して、昼夜問わず Core 2 の 2 インチ画面とスピーカーにも速報が届きます（音声は安全上限 30 秒で自動停止し、画面表示は解除まで保持されます）。
+
+---
+
+## Step 3: 動作確認と日常操作
+
+### 4 ステップ一気通貫テスト
+
+1. **XIAO 単体（OLED ＋ ブザー）**：`lte>` シェルで以下を実行します（`help` で全コマンド確認可）。
+   ```text
+   lte> oled test
+   lte> buzzer vol 3      # 音量変更 (1..10, 既定 3=マイルド, NVS 保存)
+   lte> buzzer test       # 2 kHz の短いテスト音を 2 回鳴らして自動停止
+   ```
+2. **XIAO → ATOM Lite UART 導通テスト**：
+   ```text
+   lte> etws uart test
+   ```
+   ATOM Lite 側モニタに `[UART] PING from XIAO OK!` と表示され、LED が水色に点滅すれば結線成功です。
+3. **ATOM Lite → Home Assistant 疎通テスト**：ATOM Lite 側モニタで次を実行し、時間帯ルールをバイパスして照明等が反応することを確認します。
+   ```text
+   test
+   ```
+4. **模擬緊急地震速報テスト（通し確認）**：
+   - XIAO で `lte> etws sim eq` を実行（または監視中に XIAO `BOOT` ボタンを 2 秒以上長押し）。
+   - OLED に `!! EARTHQUAKE !! SIM` / `UART:TX` が表示され、ブザーが鳴り、ATOM Lite 経由で夜間なら HA API 実行（昼間なら `SKIP (OUT_OF_WINDOW)`）となります。
+   - XIAO `BOOT` 短押し（または `lte> etws ack`）でブザー停止・OLED 解除・ATOM Lite 赤 LED 消灯まで連動することを確認します。
+
+### 本体ボタン操作早見表
+
+| 端末 | 操作 | 動作 |
+|---|---|---|
+| **XIAO `BOOT` (`GPIO0`)** | 短押し（1 秒未満） | ブザー停止・OLED 解除・ATOM Lite へ `ack` 送信（赤 LED 消灯） |
+| **XIAO `BOOT` (`GPIO0`)** | 長押し（2 秒以上） | 模擬緊急地震速報（`ETWS_SIM_EARTHQUAKE`）を発火 |
+| **ATOM Lite 本体ボタン** | 短押し | 赤 LED 消灯・XIAO へ 500 ms リモート `ack` 送信 |
+| **Core 2（任意）** | タッチ / ボタン A・B・C | 画面アラート・音声通知を解除 |
+
+> ※日中に HA 連携だけ試したい場合は ATOM Lite で一時的に `window off` にし、確認後 `window on 18:00 08:00` へ戻してください。各 CLI は `help` / `?` で全コマンドと引数を確認できます。
+
+---
+
+## ホスト自動テスト（Linux / macOS）
+
+実機なしでロジック・状態遷移・UART 8N1 波形・OLED 描画境界・ATOM Lite / Core 2 振る舞いを一括検証できます。
+
+```sh
+./apps/cell_scan/tests/run_host_tests.sh
 ```
-(example values)
-</details>
 
-Step by step, with hardware, crystal and troubleshooting: **[Getting started](docs/getting-started.md)**.
+- **CMake / CTest 全 13 ターゲット**（ASan + UBSan + `-Wall -Wextra -Werror`）：`sib16_test` / `timing_test` / `bands_test` / `distributed_grid_test` / `etws_decode_test` / `etws_hw_ui_test` / `etws_api_test` / `etws_integration_test` / `etws_uart_test` / `atom_bridge_test` / `autoscan_test` / `cell_scan_cli_test` / `core2_monitor_test`
+- **レガシー C11 スモークビルド** 4 件
+- **Arduino `.ino` 構文検査** 2 件（`-std=gnu++11 -Wall -Wextra -Werror`）
 
-## Join in
+---
 
-- **[Post your scan](../../issues/new?template=scan-report.yml)**: which bands and cells your board hears (hide the cell identity and area code).
-- **[Report your board](../../issues/new?template=board-report.yml)**: WROOM variant, antenna, crystal value.
-- **[Pick a roadmap item](docs/roadmap.md)**: good first issues are marked.
+## ディレクトリ構成と関連ドキュメント
 
-| Not yet: help wanted | |
-|---|---|
-| Scanner details for 5 MHz and 1-port cells, TDD | ⬜ |
-| 20 MHz: DNS every time, then sockets (needs less memory) | 🧪 |
-| Longer links (today a link ends after about a minute, then reconnects) | ⬜ |
-| Faster uplink (today 0.4 to 2 s per small packet) | ⬜ |
-| Signing in to any cell without per-cell tables | ⬜ |
-| IPv6, SMS, roaming, power saving | ⬜ |
+| パス | 区分 | 説明 |
+|---|---|---|
+| `apps/cell_scan/` | **ETWS 開発領域** | XIAO ESP32S3 Plus 受信専用ファームウェア（ETWS 解析・OLED・ブザー・JP 自動スキャン・UART・ホストテスト） |
+| `apps/atom_lite_bridge/` | **ETWS 開発領域** | M5Stack ATOM Lite Wi-Fi / NTP / 夜間ルール / Home Assistant ブリッジ |
+| `apps/core2_etws_monitor/` | **ETWS 開発領域** | *(任意)* M5Stack Core 2 Wi-Fi アラート端末 |
+| `components/` / `third_party/` | **凍結コア領域** | NoModem コア（原則ノータッチ。差分記録は [docs/upstream_diff.md](docs/upstream_diff.md)） |
+| `apps/lte_sockets/` / `apps/mhz20/` / `scripts/` / `private/` | 上流同梱 | 本家 NoModem 由来の実験アプリ・スクリプト群（受信専用構成では未使用） |
 
-## Docs
+- [docs/wiring_and_setup.md](docs/wiring_and_setup.md) — Kconfig 全項目・常設 USB-C 1 本給電化・ブザー音色・案A（単体時分割 Wi-Fi 参考手順）を含む詳細ガイド
+- [docs/upstream_diff.md](docs/upstream_diff.md) — コア凍結方針と本家 `components/` との最小差分記録
+- [README.upstream.md](README.upstream.md) — 本家 NoModem の元の README
 
-- [Getting started](docs/getting-started.md): what to buy, build, flash, your cell, troubleshooting.
-- [How it works](docs/how-it-works.md): the parts and how a connection is set up.
-- [Sockets over LTE](docs/sockets.md): the API (`lte_netif_*`), events and limits for your own app.
-- [Roadmap](docs/roadmap.md): what comes next.
+---
 
-<details>
-<summary><b>Limits</b></summary>
+## ライセンスと謝辞
 
-- **One cell per build** for connecting: its frequency and cell number are build settings, with tables made for
-  that cell number ([your cell](docs/getting-started.md#your-cell)). At 10 MHz the random access follows the
-  cell's settings (preamble made on the chip; PRACH configurations 0-15); at 20 MHz it is fixed (configuration 3).
-- **Boards:** tested on our ESP32-S3-WROOM-1U board. Any ESP32-S3 with 4 MB flash or more should work (same chip
-  and radio); modules with octal flash may need another flash mode in `menuconfig`.
-- **Crystal correction per board:** run the scanner once (it stores the value), or set `LTE_BOARD_XTAL_PPB`.
-- **The scanner** received cells in bands 1, 3 and 7 so far. The radio also tunes to 1840-1880, 1930-2020,
-  2110-2200, 2350-2360 and 2620-2690 MHz (all or part of bands 2, 4, 23, 25, 30, 66, 70): untested. It names TDD
-  cells but reads no more of them, may miss extended-CP cells (rare); operator and area details come from 10, 15
-  and 20 MHz cells with 2 or 4 ports (15 and 20 MHz need PSRAM); weak cells may show without details.
-- **Links are short:** a link ends after about one minute (or 20 uplink packets); the library then connects
-  again by itself. Apps must expect lost packets and reconnects.
-- **Small packets:** MTU 80 bytes: keep UDP payloads to 52 bytes.
-- **The radio owns CPU core 1** while connected: run your tasks on core 0.
-- **SoftSIM in RAM only:** load the profile after every reset.
-</details>
+**GNU AGPL-3.0**（[LICENSE](LICENSE)）。`components/esp_sdr` は GPL-3.0-or-later です。各ファイルの SPDX ヘッダおよび [third_party/README.md](third_party/README.md) も参照してください。
 
-<details>
-<summary><b>Folders</b></summary>
-
-| Folder | What |
-|---|---|
-| `apps/cell_scan` | The cell scanner (receive only, no SIM): the default firmware |
-| `apps/lte_sockets` | Example: 10 MHz, DNS + UDP + TCP |
-| `apps/mhz20` | Test console for the 20 MHz cell |
-| `components/lte_netif` | The network interface: the only API an app needs |
-| `components/lte_ue` | LTE protocol stack (connection, session, NAS, RRC, PDCP, SoftSIM) |
-| `components/lte_phy` | LTE signal processing, shared |
-| `components/phy10` | LTE signal processing, 10 MHz |
-| `components/lte20` | LTE signal processing, 20 MHz (experimental) |
-| `components/esp_sdr` | Drives the S3 radio as a software radio |
-| `components/sdr_os` | Tasks and console glue |
-| `components/board_xtal` | The board's crystal correction, kept in flash |
-| `docs/flash` | Browser flashing page for the scanner |
-| `scripts/` | SoftSIM loader, table generators (`cell_tables.c`: your cell's tables), `lab/`: board test scripts |
-| `third_party/` | Copied files from srsRAN, esp-dsp, esp-sdr, onomondo-uicc |
-| `private/` | Your lab's cell settings and SoftSIM: example values here, yours stay unpublished ([how](docs/getting-started.md#the-private-folder)) |
-</details>
-
-## Licence
-
-**GNU AGPL-3.0** ([LICENSE](LICENSE)): use it, change it, share it; keep the credits, and publish the source of
-anything you build on it, even when it is only used over a network. Parts come from
-[srsRAN 4G](https://github.com/srsran/srsRAN_4G) (AGPL-3.0) and [ESPARGOS esp-sdr](https://github.com/ESPARGOS/esp-sdr)
-(GPL-3.0-or-later, `components/esp_sdr`). Thanks to [esp-sdr-zephyr](https://github.com/cyber-murmel/esp-sdr-zephyr),
-the port this project started from. See each file's SPDX header and [third_party/README.md](third_party/README.md).
-The dev board photo `docs/img/devkitc-1.jpg` is Espressif's ([esp-dev-kits](https://github.com/espressif/esp-dev-kits), Apache-2.0).
+- 本家プロジェクト: [jonathanmuller/NoModem](https://github.com/jonathanmuller/NoModem)
+- TDD / 分散 SI 拡張: [KuriGohan-Kamehameha/NoModem](https://github.com/KuriGohan-Kamehameha/NoModem)
+- 利用 OSS: [srsRAN 4G](https://github.com/srsran/srsRAN_4G) (AGPL-3.0)、[ESPARGOS esp-sdr](https://github.com/ESPARGOS/esp-sdr) (GPL-3.0-or-later)、[esp-sdr-zephyr](https://github.com/cyber-murmel/esp-sdr-zephyr)

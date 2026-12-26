@@ -1,6 +1,8 @@
 # NoModem ETWS 緊急災害速報受信・OLED / ブザー・ATOM Lite Wi-Fi / Home Assistant 連携 配線・設定・ビルド手順
 
-本ドキュメントは、`NoModem-sib16` に実装された日本の緊急災害速報（ETWS / CMAS: Paging `P-RNTI`, `SIB10`, `SIB11`, `SIB12`）受信システムの **2台分離構成（推奨：案B）** — および従来の単体構成（案A）— に関する技術仕様・電波法／技適上の注意点・ブレッドボード不要（U006）配線手順・ビルド手順・動作確認手順をまとめたものです。
+> **クイックスタートをお探しの方へ:** 基本的な組み立て・ビルド・書き込み・動作確認は [README.md](../README.md) だけで完結します。本ドキュメントは、Kconfig 全項目・USB-C 給電 1 本化手順・案A（単体時分割 Wi-Fi 参考手順）まで含めた詳細リファレンスです。
+
+本ドキュメントは、`NoModem-ETWS` に実装された日本の緊急災害速報（ETWS / CMAS: Paging `P-RNTI`, `SIB10`, `SIB11`, `SIB12`）受信システムの **2台分離構成（推奨：案B）** — および従来の単体構成（案A）— に関する技術仕様・電波法／技適上の注意点・ブレッドボード不要（U006）配線手順・ビルド手順・動作確認手順をまとめたものです。
 
 > **⚠️ 電波法・技適に関する重要注意（同梱純正 FPC アンテナ必須）**
 > `apps/cell_scan` はリンク後チェック（`apps/cell_scan/no_tx.cmake`）により `esp_sdr_dac_*` / `esp_sdr_tx_*` / `lte20_ul_*` 等の **LTE 送信シンボルを含まない受信専用設計** ですが、`esp_sdr_init()`（`components/esp_sdr/src/esp_sdr.c`）は起動時に `esp_phy_enable(PHY_MODEM_WIFI)` を呼び出し、`components/lte_netif/sdkconfig.lte` で `CONFIG_ESP_PHY_RF_CAL_FULL=y` が指定されています。
@@ -97,16 +99,18 @@ ATOM Lite の Wi-Fi / Home Assistant 設定が完了して PC との USB シリ�
 
 ---
 
-## 3. ビルド・書き込み手順（macOS）
+## 3. ビルド・書き込み手順（Linux / macOS）
 
 ### 3.1 XIAO ESP32S3 Plus（LTE 受信機：`ESP-IDF v6.1.1`）
 
 ```sh
-source ~/tmp/esp/esp-idf/export.sh
-cd ~/Dropbox/Documents/home/_common/NoModem/NoModem-sib16/apps/cell_scan
+# ESP-IDF v6.1.1 環境を有効化（例: . "$HOME/esp/esp-idf/export.sh"）
+. "$IDF_PATH/export.sh"
+cd apps/cell_scan
 idf.py set-target esp32s3
 idf.py build
-idf.py -p /dev/cu.usbmodem101 flash monitor
+idf.py -p /dev/ttyACM0 flash monitor      # Linux 例
+# idf.py -p /dev/cu.usbmodem101 flash monitor  # macOS 例
 ```
 
 案B 関連の主な Kconfig（`idf.py menuconfig` → `cell_scan -> ETWS Disaster Alert & Home Assistant Integration`）：
@@ -132,7 +136,7 @@ idf.py -p /dev/cu.usbmodem101 flash monitor
 `apps/atom_lite_bridge/atom_lite_bridge.ino` は **外部ライブラリ不要**（Arduino-ESP32 標準ライブラリのみ）です。Grove ポートの **`G26`（黄）を 115200 8N1 Serial2 RX として待ち受け、`G32`（白）を XIAO `D7 (GPIO44)` 向けアクティブ LOW 出力**（本体ボタン短押し／CLI `ack` 時 **500 ms** リモート ACK パルス、XIAO `ping` / `hb` 応答時 **120 ms** PONG パルス）として使用します。
 
 ```sh
-cd ~/Dropbox/Documents/home/_common/NoModem/NoModem-sib16
+# リポジトリルート (NoModem-ETWS/) で実行
 # M5Stack 公式ボード定義の場合:
 arduino-cli compile --fqbn m5stack:esp32:m5stack_atom apps/atom_lite_bridge
 arduino-cli upload  --fqbn m5stack:esp32:m5stack_atom -p /dev/cu.usbserial-XXXXXXXX apps/atom_lite_bridge
@@ -227,7 +231,7 @@ lte> etws api test
 ## 6. ホスト自動テスト（Linux / macOS）
 
 ```sh
-./NoModem-sib16/apps/cell_scan/tests/run_host_tests.sh
+./apps/cell_scan/tests/run_host_tests.sh
 ```
 
 `sib16_test` / `timing_test` / `bands_test` / `distributed_grid_test` / `etws_decode_test` / `etws_hw_ui_test` / `etws_api_test` / `etws_integration_test` / `etws_uart_test`（サイクル精度 8N1 波形・32bit CCOUNT ラップアラウンド検証）/ `atom_bridge_test`（C++11 `-std=gnu++11`・49.7 日ロールオーバー・深さ認識 JSON・遅延 secondary 昇格・単一パス描画・`ButtonTracker` / `LineReader`・CLI 検証）/ `autoscan_test`（JP LTE 自動スキャン・セル順位付け・固定ロックモード・NVS 永続化）/ `cell_scan_cli_test`（CLI 引数・URL・ヘルプ検証）/ `core2_monitor_test`（Core 2 UTF-8 ラップ・`Core2AlertState` 30 秒安全停止検証）の **CTest 全 13 テスト** が ASan/UBSan 有効で実行され、加えて `atom_lite_bridge.ino` と `core2_etws_monitor.ino` のモック Arduino `-std=gnu++11 -Wall -Wextra -Werror` 構文検査も行われます。
