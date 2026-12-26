@@ -89,7 +89,7 @@ menu "cell_scan"
                 U132 buzzer and restores the OLED meter screen. Set to -1 to disable.
 
         config ETWS_UART_ENABLE
-            bool "Enable external UART NDJSON bridge output (for ATOM Lite / Core 2)"
+            bool "Enable external UART NDJSON bridge output (for ATOM Lite)"
             default y
             help
                 Emits single-line 3.3 V 8N1 UART NDJSON events on ETWS_UART_TX_GPIO whenever an

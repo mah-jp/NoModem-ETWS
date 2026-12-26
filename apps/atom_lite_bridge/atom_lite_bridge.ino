@@ -9,7 +9,7 @@
  *   - Keeps Wi-Fi STA always connected and syncs wall-clock time via NTP (JST UTC+9).
  *   - Applies SIB10 grace window (1500 ms), dedup, cooldown, and overnight time-window rules.
  *   - Calls Home Assistant REST API (HTTP/HTTPS POST with Bearer token) on matching alerts,
- *     plus optional secondary webhook (url2) for wireless M5Stack Core 2 alert display.
+ *     plus optional secondary webhook (url2) for 24/7 external JSON alert forwarding.
  *
  * Zero external library dependencies: uses only standard Arduino-ESP32 built-ins.
  * Build example (macOS):
@@ -177,7 +177,7 @@ static void dispatchAlert(const AlertEvent &ev, bool bypass_rules) {
     int64_t now_mono = monoNowMs();
     int64_t unix_sec = static_cast<int64_t>(time(nullptr));
 
-    // Optional Core 2 / secondary wireless webhook (always notified, even in daytime).
+    // Optional secondary webhook (always notified, even in daytime).
     bool url2_ok = false;
     int rc2 = 0;
     if (!g_cfg.url2.empty()) {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// C++11 (-std=gnu++11) behavioral unit tests for ATOM Lite / Core 2 bridge core logic:
+// C++11 (-std=gnu++11) behavioral unit tests for ATOM Lite bridge core logic:
 // - XIAO etws_uart <-> parseUartLine exact round-trips
 // - Depth-aware RFC 8259 JSON extraction, boolean delimiter checks, UTF-16 surrogates
 // - MonotonicClock64 49.7-day uint32_t millis() rollover safety

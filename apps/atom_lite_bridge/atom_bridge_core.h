@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* Pure C++11 core logic for ATOM Lite / Core 2 ETWS Wi-Fi / Home Assistant bridge:
+/* Pure C++11 core logic for ATOM Lite ETWS Wi-Fi / Home Assistant bridge:
  * - RFC 8259 top-level depth-aware JSON extraction (UTF-8/surrogate handling) & escaping
  * - Payload template renderer
  * - 64-bit wraparound-safe monotonic clock (49.7-day millis() rollover safe)
@@ -372,7 +372,7 @@ struct BridgeConfig {
     std::string ha_url            = "http://homeassistant.local:8123/api/services/light/turn_on";
     std::string ha_bearer         = "";
     std::string ha_tpl            = "{\"entity_id\":\"light.living_room\"}";
-    std::string url2              = ""; // Optional secondary webhook (e.g. Core 2 http://<ip>/etws)
+    std::string url2              = ""; // Optional secondary webhook (http:// or https://)
     bool        window_enabled    = true;
     uint16_t    start_min         = 18 * 60; // 18:00 (active 18:00..08:00, daytime skip 08:00..18:00)
     uint16_t    end_min           = 8 * 60;  // 08:00

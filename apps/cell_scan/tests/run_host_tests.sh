@@ -41,9 +41,4 @@ c++ -std=gnu++11 -Wall -Wextra -Werror -fsyntax-only -x c++ \
     -I"$APP_DIR/../atom_lite_bridge" \
     "$APP_DIR/../atom_lite_bridge/atom_lite_bridge.ino"
 
-c++ -std=gnu++11 -Wall -Wextra -Werror -fsyntax-only -x c++ \
-    -I"$SCRIPT_DIR/mock_arduino" \
-    -I"$APP_DIR/../atom_lite_bridge" \
-    "$APP_DIR/../core2_etws_monitor/core2_etws_monitor.ino"
-
 echo "All host tests and Arduino -std=gnu++11 checks passed."

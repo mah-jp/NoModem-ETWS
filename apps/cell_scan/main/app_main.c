@@ -3,7 +3,7 @@
 /* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-24: integrated ETWS disaster alert monitor, M5STACK-U132 buzzer,
  * BOOT button, simulated triggers, radio arbiter, NVS config, Home Assistant / Web API dispatcher, and CLI commands. */
 /* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-25: added dedicated UART NDJSON bridge output on D6 (GPIO43)
- * for 2-chip split operation with M5Stack ATOM Lite (Wi-Fi/HA) or Core 2, explicit 2-chip status/CLI guidance,
+ * for 2-chip split operation with M5Stack ATOM Lite (Wi-Fi/HA), explicit 2-chip status/CLI guidance,
  * strict CLI range validation, concrete error reasons, manual lock drift-window parity, OLED TZ/shell sync,
  * and Japanese LTE autoscan + fixed-frequency lock mode integration (NVS prefs, throttled OLED progress,
  * boot button cancel guard, and CLI commands). */

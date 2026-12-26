@@ -12,7 +12,7 @@
 
 </div>
 
-商用 4G LTE の報知チャネル（Paging `P-RNTI` / `SIB10` / `SIB11` / `SIB12`）を受信専用の ESP32-S3 SDR で直接監視し、緊急災害速報を OLED 表示・ブザー吹鳴・Wi-Fi 経由の Home Assistant / M5Stack Core 2 通知につなぐシステムです。
+商用 4G LTE の報知チャネル（Paging `P-RNTI` / `SIB10` / `SIB11` / `SIB12`）を受信専用の ESP32-S3 SDR で直接監視し、緊急災害速報を OLED 表示・ブザー吹鳴・Wi-Fi 経由の Home Assistant 通知につなぐシステムです。
 
 - **受信専用で連続監視:** SIM カード・モデムチップ不要。LTE 送信コードはビルド時に排除・自動検証（`apps/cell_scan/no_tx.cmake`）します。
 - **日本バンド自動スキャン＆即時警報:** 初回起動時に日本向け LTE バンドを自動スキャンして NVS に保存し、SH1107 OLED（128×64）と `M5STACK-U132` ブザー（音量 3/10・安全上限 30 秒）で通知します。
@@ -57,9 +57,7 @@
   ├─ G26(黄) RX で NDJSON 受信 / G32(白) で ACK・PONG 応答
   ├─ 常時 Wi-Fi STA ＋ NTP 時刻同期 (ntp.nict.jp / JST)
   ├─ SIB10 1.5s グレース待機・重複抑止・夜間時間帯ルール判定 (既定: 18:00〜08:00)
-  ├─ Home Assistant REST API POST  ── 夜間のみ照明 ON 等
-  └─ (任意) url2 Webhook POST      ──► [M5Stack Core 2] (apps/core2_etws_monitor)
-                                         Wi-Fi 経由で常時アラート表示・音声通知
+  └─ Home Assistant REST API POST  ── 夜間のみ照明 ON 等
 ```
 
 | 機材 | 区分 | 役割 |
@@ -70,7 +68,6 @@
 | **M5Stack Unit HUB（U006）** | 必須 | パッシブ 1→3 分岐ハブ（ブレッドボード代替） |
 | **M5STACK-A096**（Grove–デュポン変換ケーブル） | 必須 | オス・メス各 5 本セットからメス×3・オス×2 を使用（＋通常 Grove×1） |
 | **M5Stack ATOM Lite** | 必須（推奨構成） | 常時 Wi-Fi / NTP / 夜間判定 / Home Assistant 連携（`apps/atom_lite_bridge`） |
-| **M5Stack Core 2** | 任意 | Wi-Fi 経由の大型画面・音声アラート端末（`apps/core2_etws_monitor`） |
 
 ---
 
@@ -152,18 +149,6 @@ status
   - 赤点滅：ETWS 緊急速報を受信・通知中（解除操作まで継続）
   - 紫点灯（5 秒）：ポリシールール（昼間時間帯・クールダウン等）で HA 送信をスキップ
 
-### 2.3 *(任意)* M5Stack Core 2（`apps/core2_etws_monitor`）
-
-1. Arduino IDE または `arduino-cli` に **`M5Unified`** ライブラリを導入します。
-2. `apps/core2_etws_monitor/core2_etws_monitor.ino` 冒頭の `WIFI_SSID` / `WIFI_PASS` を書き換えて書き込みます。
-3. 画面に表示された IP アドレス（例：`http://192.168.1.80/etws`）を ATOM Lite のシリアル CLI で登録します。
-
-```text
-url2 http://192.168.1.80/etws
-```
-
-夜間ルールとは独立して、昼夜問わず Core 2 の 2 インチ画面とスピーカーにも速報が届きます（音声は安全上限 30 秒で自動停止し、画面表示は解除まで保持されます）。
-
 ---
 
 ## Step 3: 動作確認と日常操作
@@ -197,7 +182,6 @@ url2 http://192.168.1.80/etws
 | **XIAO `BOOT` (`GPIO0`)** | 短押し（1 秒未満） | ブザー停止・OLED 解除・ATOM Lite へ `ack` 送信（赤 LED 消灯） |
 | **XIAO `BOOT` (`GPIO0`)** | 長押し（2 秒以上） | 模擬緊急地震速報（`ETWS_SIM_EARTHQUAKE`）を発火 |
 | **ATOM Lite 本体ボタン** | 短押し | 赤 LED 消灯・XIAO へ 500 ms リモート `ack` 送信 |
-| **Core 2（任意）** | タッチ / ボタン A・B・C | 画面アラート・音声通知を解除 |
 
 > ※日中に HA 連携だけ試したい場合は ATOM Lite で一時的に `window off` にし、確認後 `window on 18:00 08:00` へ戻してください。各 CLI は `help` / `?` で全コマンドと引数を確認できます。
 
@@ -205,15 +189,15 @@ url2 http://192.168.1.80/etws
 
 ## ホスト自動テスト（Linux / macOS）
 
-実機なしでロジック・状態遷移・UART 8N1 波形・OLED 描画境界・ATOM Lite / Core 2 振る舞いを一括検証できます。
+実機なしでロジック・状態遷移・UART 8N1 波形・OLED 描画境界・ATOM Lite ブリッジの振る舞いを一括検証できます。
 
 ```sh
 ./apps/cell_scan/tests/run_host_tests.sh
 ```
 
-- **CMake / CTest 全 13 ターゲット**（ASan + UBSan + `-Wall -Wextra -Werror`）：`sib16_test` / `timing_test` / `bands_test` / `distributed_grid_test` / `etws_decode_test` / `etws_hw_ui_test` / `etws_api_test` / `etws_integration_test` / `etws_uart_test` / `atom_bridge_test` / `autoscan_test` / `cell_scan_cli_test` / `core2_monitor_test`
+- **CMake / CTest 全 12 ターゲット**（ASan + UBSan + `-Wall -Wextra -Werror`）：`sib16_test` / `timing_test` / `bands_test` / `distributed_grid_test` / `etws_decode_test` / `etws_hw_ui_test` / `etws_api_test` / `etws_integration_test` / `etws_uart_test` / `atom_bridge_test` / `autoscan_test` / `cell_scan_cli_test`
 - **レガシー C11 スモークビルド** 4 件
-- **Arduino `.ino` 構文検査** 2 件（`-std=gnu++11 -Wall -Wextra -Werror`）
+- **Arduino `.ino` 構文検査** 1 件（`atom_lite_bridge.ino`、`-std=gnu++11 -Wall -Wextra -Werror`）
 
 ---
 
@@ -223,7 +207,6 @@ url2 http://192.168.1.80/etws
 |---|---|---|
 | `apps/cell_scan/` | **ETWS 開発領域** | XIAO ESP32S3 Plus 受信専用ファームウェア（ETWS 解析・OLED・ブザー・JP 自動スキャン・UART・ホストテスト） |
 | `apps/atom_lite_bridge/` | **ETWS 開発領域** | M5Stack ATOM Lite Wi-Fi / NTP / 夜間ルール / Home Assistant ブリッジ |
-| `apps/core2_etws_monitor/` | **ETWS 開発領域** | *(任意)* M5Stack Core 2 Wi-Fi アラート端末 |
 | `components/` / `third_party/` | **凍結コア領域** | NoModem コア（原則ノータッチ。差分記録は [docs/upstream_diff.md](docs/upstream_diff.md)） |
 | `apps/lte_sockets/` / `apps/mhz20/` / `scripts/` / `private/` | 上流同梱 | 本家 NoModem 由来の実験アプリ・スクリプト群（受信専用構成では未使用） |
 

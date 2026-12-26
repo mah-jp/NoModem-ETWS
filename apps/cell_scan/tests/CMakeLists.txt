@@ -138,7 +138,7 @@ target_include_directories(etws_uart_test PRIVATE "${MAIN_DIR}")
 target_link_libraries(etws_uart_test PRIVATE Threads::Threads m)
 add_test(NAME etws_uart_test COMMAND etws_uart_test)
 
-# C++11 ATOM Lite / Core 2 bridge core unit tests (round-trip with XIAO etws_uart)
+# C++11 ATOM Lite bridge core unit tests (round-trip with XIAO etws_uart)
 set(BRIDGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../atom_lite_bridge")
 add_executable(atom_bridge_test
     atom_bridge_test.cpp
@@ -175,12 +175,3 @@ add_executable(cell_scan_cli_test
 target_include_directories(cell_scan_cli_test PRIVATE "${MAIN_DIR}")
 target_link_libraries(cell_scan_cli_test PRIVATE m)
 add_test(NAME cell_scan_cli_test COMMAND cell_scan_cli_test)
-
-# C++11 Core 2 ETWS monitor unit tests (UTF-8 validation, dakuten wrap, badge, 30s safety state)
-set(CORE2_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../core2_etws_monitor")
-add_executable(core2_monitor_test
-    core2_monitor_test.cpp
-)
-target_include_directories(core2_monitor_test PRIVATE "${CORE2_DIR}" "${BRIDGE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(core2_monitor_test PRIVATE Threads::Threads m)
-add_test(NAME core2_monitor_test COMMAND core2_monitor_test)

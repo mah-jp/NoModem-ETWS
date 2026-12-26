@@ -5,7 +5,7 @@
 ## 1. 基本方針（コア凍結・アプリ層分離）
 
 - **`components/` および `third_party/` は原則ノータッチの凍結領域**として扱います。
-- ETWS / CMAS デコード、日本語文字処理、SH1107 OLED / U132 ブザー UI、日本バンド自動スキャン、UART NDJSON ブリッジ、ATOM Lite / Core 2 連携、およびホスト自動テストはすべて **`apps/` 配下** に集約しています。
+- ETWS / CMAS デコード、日本語文字処理、SH1107 OLED / U132 ブザー UI、日本バンド自動スキャン、UART NDJSON ブリッジ、ATOM Lite 連携、およびホスト自動テストはすべて **`apps/` 配下** に集約しています。
 - 本家 `jonathanmuller/NoModem`（`upstream`）の今後の開発中心は SoftSIM 接続や LTE 送信側であるため、常時追従（rebase / submodule 化）は行いません。受信専用パス（セル検出・SIB 復号・対応バンド・省メモリ等）に有益な改善が入った場合のみ、選択的に取り込みます。
 
 ## 2. コア層のベースライン系統

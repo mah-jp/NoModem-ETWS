@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Dedicated 3.3 V 8N1 UART NDJSON bridge output (default XIAO D6 / GPIO43)
- * for forwarding ETWS alert events to an external Wi-Fi bridge (e.g. M5Stack ATOM Lite)
- * or auxiliary monitor (e.g. M5Stack Core 2). */
+ * for forwarding ETWS alert events to an external Wi-Fi bridge (e.g. M5Stack ATOM Lite). */
 #ifndef ETWS_UART_H_
 #define ETWS_UART_H_
 

@@ -29,9 +29,7 @@
   ├─ Grove G26(黄) Serial2 RX で NDJSON 受信 / G32(白) へ 500 ms ACK・120 ms PONG 出力
   ├─ Wi-Fi STA 常時接続 (内蔵アンテナ) ＋ NTP 時刻同期 (ntp.nict.jp / JST)
   ├─ SIB10 1.5s グレース待機・重複抑止・夜間時間帯ルール判定 (例: 18:00〜08:00 / 昼間スキップ 08:00〜18:00)
-  ├─ Home Assistant REST API POST  ── 夜間のみ照明 ON 等
-  └─ (任意) url2 Webhook POST      ──► [M5Stack Core 2] (apps/core2_etws_monitor)
-                                         Wi-Fi 経由で常時アラート表示・音声通知（配線不要）
+  └─ Home Assistant REST API POST  ── 夜間のみ照明 ON 等
 ```
 
 | 機材 | 搭載チップ / 仕様 | 役割・使用可否 | 技術的根拠・備考 |
@@ -41,7 +39,6 @@
 | **M5STACK-U132** | パッシブブザー（SS8050 + 1 kΩ + フライバックダイオード、5 V ピーク約 86 mA、4 kHz 共振） | **メイン警報ブザー（必須）** | 電源（赤・黒）のみ U006 から借り、**信号（黄 `SIG`）は XIAO `D3 (GPIO4)` へ単独直結**。**DC HIGH 禁止・U006 直挿し禁止。** |
 | **M5Stack Unit HUB（U006）** | パッシブ 1→3 並列分岐ハブ（HY2.0-4P × 4、内部チップなし） | **電源・I2C 分配（ブレッドボード代替）** | ポート0: XIAO、ポート1: OLED、ポート2: U132 電源のみ、ポート3: ATOM Lite GND のみ。 |
 | **M5Stack ATOM Lite**（JJY 基板から取り外し） | ESP32-PICO-D4（LX6、内蔵 2.4 GHz アンテナ、SK6812 LED、ボタン） | **Wi-Fi / Home Assistant ブリッジ（案B 推奨）** | LX6 のため NoModem SDR 本体は不可。代わりに常時 Wi-Fi＋NTP＋夜間判定＋HA API 呼び出しを専任。 |
-| **M5Stack Core 2** | ESP32-D0WDQ6-V3（LX6、2" LCD、I2S スピーカー） | **任意の大型画面・音声端末** | LX6 のため NoModem SDR 本体は不可。ATOM Lite の `url2` 経由の **Wi-Fi 連携（配線不要）** を推奨。有線 UART も可。 |
 | **2.4 GHz ロッドアンテナ**（無印 C3/S3 用） | 外部アンテナ | **本構成では未使用** | XIAO ESP32S3 Plus 起動時の 2.4 GHz RF Cal に備え、同梱純正 FPC アンテナを使用してください。 |
 | **JJY アンテナ基板** | 長波（40/60 kHz）用 | **本構成では未使用** | LTE / ETWS 受信には不要。ATOM Lite を外して単体利用します。 |
 
@@ -60,7 +57,7 @@
 2. **オス端子（露出したピン）の空き配線は必ずテープで絶縁**
    - U006 ポート2 の **黄・白**、ポート3 の **赤 (`5V`)・黄・白** は剥き出しのオスピンのため、必ずビニールテープ等で絶縁してください。
 3. **2台それぞれの USB 給電時、`5V` ライン同士を絶対に接続しない**
-   - XIAO と ATOM Lite（または Core 2）をそれぞれ USB-C で給電する場合、接続してよいのは **`GND` と 3.3 V 信号線（`D6 -> G26` UART、`G32 -> D7` リモート ACK）のみ** です。赤線（`5V`）は絶対に繋がないでください。
+   - XIAO と ATOM Lite をそれぞれ USB-C で給電する場合、接続してよいのは **`GND` と 3.3 V 信号線（`D6 -> G26` UART、`G32 -> D7` リモート ACK）のみ** です。赤線（`5V`）は絶対に繋がないでください。
 4. **`D2 (GPIO3)` を使わない**
    - JTAG ストラッピングピンのため、ブザーは `D3 (GPIO4)` を使用します。
 
@@ -77,9 +74,7 @@
 | **U006 ポート3 出力側** | オス #2 | メス#3 の黒へ | **× 未接続・絶縁（厳守）** | **× 未接続・絶縁** | **× 未接続・絶縁** |
 | **ATOM Lite Grove 側** | メス #3 | オス#2 の黒へ | **× 未接続・絶縁（厳守）** | **XIAO `D6 (GPIO43)` へ直結** (`G26` RX) | **XIAO `D7 (GPIO44)` へ直結** (`G32` ACK 出力) |
 
-> **現在の写真（Core 2 仮結線）からの切り替え手順**
-> 写真の左端にある Grove プラグを **Core 2 から抜いて ATOM Lite の Grove ポートに挿し替えるだけ** で案B の物理結線になります（その際、緑テープ内部で **①Core 2/ATOM Lite の赤 `5V` が切り離されていること** と、**②U132 の黄 `SIG` が U006 の黄線ではなく XIAO `D3` に単独接続されていること** の 2 点を必ずご確認ください）。
-> *XIAO と ATOM Lite のそれぞれに USB-C ケーブルで給電してください（XIAO 合計ピーク約 390 mA、ATOM Lite は別系統 5 V）。*
+初期セットアップ・テスト時は、XIAO と ATOM Lite のそれぞれに USB-C ケーブルで給電してください（XIAO 合計ピーク約 390 mA、ATOM Lite は別系統 5 V）。
 
 ### 2.3 XIAO 内蔵ボタン（`BOOT` / `GPIO0`）の操作
 
@@ -166,16 +161,6 @@ status
   - 赤点滅：ETWS 緊急速報を受信・通知中（本体ボタン短押し、CLI `ack`、または XIAO `BOOT` 短押しで解除。`url2` 単独運用時も解除まで赤点滅）
   - 紫点灯（5 秒）：速報を受信したがポリシールール（昼間時間帯 `OUT_OF_WINDOW` / `COOLDOWN` / `TEST_BLOCKED` / `TIME_UNKNOWN`）により HA 送信をスキップ（`ha enable 0` 等の無効設定では紫点滅しません）
 
-### 3.3 *(任意)* M5Stack Core 2（大型アラート画面・音声端末）
-
-`apps/core2_etws_monitor/core2_etws_monitor.ino`（要 `M5Unified` ライブラリ）の冒頭 `WIFI_SSID` / `WIFI_PASS` を記入して書き込みます。起動後は非同期で Wi-Fi 自動再接続を行い、画面に表示された IP アドレス（例：`http://192.168.1.80/etws`）を ATOM Lite の CLI で登録します：
-
-```text
-url2 http://192.168.1.80/etws
-```
-
-これで昼夜問わず（照明の夜間ルールとは独立して）Core 2 の 2" 画面とスピーカーにも速報が飛びます（スピーカー鳴動は 30 秒の安全上限で自動停止し、画面表示はタッチ／ボタン A・B・C または `ack` 受信まで保持されます）。
-
 ---
 
 ## 4. 段階別の動作確認手順
@@ -234,4 +219,4 @@ lte> etws api test
 ./apps/cell_scan/tests/run_host_tests.sh
 ```
 
-`sib16_test` / `timing_test` / `bands_test` / `distributed_grid_test` / `etws_decode_test` / `etws_hw_ui_test` / `etws_api_test` / `etws_integration_test` / `etws_uart_test`（サイクル精度 8N1 波形・32bit CCOUNT ラップアラウンド検証）/ `atom_bridge_test`（C++11 `-std=gnu++11`・49.7 日ロールオーバー・深さ認識 JSON・遅延 secondary 昇格・単一パス描画・`ButtonTracker` / `LineReader`・CLI 検証）/ `autoscan_test`（JP LTE 自動スキャン・セル順位付け・固定ロックモード・NVS 永続化）/ `cell_scan_cli_test`（CLI 引数・URL・ヘルプ検証）/ `core2_monitor_test`（Core 2 UTF-8 ラップ・`Core2AlertState` 30 秒安全停止検証）の **CTest 全 13 テスト** が ASan/UBSan 有効で実行され、加えて `atom_lite_bridge.ino` と `core2_etws_monitor.ino` のモック Arduino `-std=gnu++11 -Wall -Wextra -Werror` 構文検査も行われます。
+`sib16_test` / `timing_test` / `bands_test` / `distributed_grid_test` / `etws_decode_test` / `etws_hw_ui_test` / `etws_api_test` / `etws_integration_test` / `etws_uart_test`（サイクル精度 8N1 波形・32bit CCOUNT ラップアラウンド検証）/ `atom_bridge_test`（C++11 `-std=gnu++11`・49.7 日ロールオーバー・深さ認識 JSON・遅延 secondary 昇格・単一パス描画・`ButtonTracker` / `LineReader`・CLI 検証）/ `autoscan_test`（JP LTE 自動スキャン・セル順位付け・固定ロックモード・NVS 永続化）/ `cell_scan_cli_test`（CLI 引数・URL・ヘルプ検証）の **CTest 全 12 テスト** が ASan/UBSan 有効で実行され、加えて `atom_lite_bridge.ino` のモック Arduino `-std=gnu++11 -Wall -Wextra -Werror` 構文検査も行われます。
