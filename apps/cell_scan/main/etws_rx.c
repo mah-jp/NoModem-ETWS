@@ -7,6 +7,7 @@
 #include <string.h>
 
 #ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include <esp_sdr/dl_decode.h>
 #include <esp_sdr/esp_sdr.h>
@@ -277,13 +278,19 @@ static int32_t ppb_for(int32_t ppb, float cfo_hz, int32_t khz)
 	return ppb - (int32_t)lroundf(cfo_hz * 1e9f / ((float)khz * 1000.0f));
 }
 
+static bool has_psram_for_lte20(void)
+{
+	return heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
+}
+
 static uint64_t next_sf(uint64_t frame_start, unsigned period, unsigned phase)
 {
 	const uint64_t cyc_ms = SCAN_CYCLES_MS;
 	const uint64_t earliest = sdr_cycles64() + 2U * cyc_ms;
 	uint64_t k = earliest > frame_start ? (earliest - frame_start + cyc_ms - 1U) / cyc_ms : 0U;
 	k += (period + phase - k % period) % period;
-	return frame_start + k * cyc_ms;
+	const int64_t cycles = (int64_t)(k * cyc_ms);
+	return frame_start + (uint64_t)(cycles + cycles * esp_sdr_get_freq_corr_ppb() / 1000000000);
 }
 
 static int capture_sf10(uint64_t expected, struct esp_sdr_rx_burst *b, int *start, uint64_t *observed_out)
@@ -351,6 +358,10 @@ static int etws_acquire_mib(etws_rx_ctx_t *ctx, const struct cell *c, uint64_t *
 			new_use_lte20 = false;
 		} else {
 			new_use_lte20 = true;
+			if (!has_psram_for_lte20()) {
+				ctx->lte20_mem_failed = true;
+				return -ENOMEM;
+			}
 			if (c->layout == CS_FDD_NORMAL) {
 				int rc = lte20_cell_set(c->pci, mib.ports, mib.phich_res, mib.phich_ext, mib.nprb);
 				if (rc != 0) {
@@ -422,6 +433,10 @@ static int rx_common_sf(etws_rx_ctx_t *ctx, uint64_t frame_start, struct lte20_c
 	}
 
 	if (ctx->layout == CS_TDD_NORMAL) {
+		if (!has_psram_for_lte20()) {
+			ctx->lte20_mem_failed = true;
+			return -ENOMEM;
+		}
 		int mi = -1;
 		if (ctx->sib1_ok && ctx->si.tdd_config >= 0) {
 			mi = sib16_tdd_phich_mi(ctx->si.tdd_config, sf);
@@ -450,7 +465,12 @@ static void etws_acquire_sib1(etws_rx_ctx_t *ctx, uint64_t frame_start, uint16_t
 
 	for (int i = 0; i < attempts && mono_ms_now() < deadline_ms; i++) {
 		if (!lte_allowed(ctx)) return;
+		if (i > 0) init_wide_cell(ctx, frame_start, sfn_now, wide);
 		if (ctx->use_lte20 && tdd) {
+			if (!has_psram_for_lte20()) {
+				ctx->lte20_mem_failed = true;
+				return;
+			}
 			int mi = i % 3;
 			if (lte20_cell_set_tdd_si(ctx->pci, ctx->ports, ctx->phich_res, ctx->phich_ext,
 						  ctx->nprb, mi) != 0) {
@@ -479,9 +499,10 @@ static void etws_acquire_sib1(etws_rx_ctx_t *ctx, uint64_t frame_start, uint16_t
 		}
 		int len = rx_common_sf(ctx, frame_start, wide, 20, phase, 5, 0xFFFFU, -1,
 				       b, payload, sizeof(payload), deadline_cycles);
-		if (len <= 0 && !ctx->use_lte20 &&
+		if (len <= 0 && !ctx->use_lte20 && has_psram_for_lte20() &&
 		    lte20_cell_set(ctx->pci, ctx->ports, ctx->phich_res, ctx->phich_ext, ctx->nprb) == 0) {
 			/* Fallback to lte20 if 10 MHz FDD uses distributed VRB or DCI 1C for SIB1. */
+			init_wide_cell(ctx, frame_start, sfn_now, wide);
 			const uint32_t sf_abs = lte20_rx_next(wide, 20, phase, 2000);
 			if (lte20_rx_cycle(wide, sf_abs) <= deadline_cycles) {
 				struct lte20_control control = {0};
@@ -505,6 +526,7 @@ static void etws_acquire_sib1(etws_rx_ctx_t *ctx, uint64_t frame_start, uint16_t
 			return;
 		}
 	}
+	init_wide_cell(ctx, frame_start, sfn_now, wide);
 }
 
 static void poll_si_schedule(etws_rx_ctx_t *ctx, uint64_t frame_start, uint16_t sfn_now,
@@ -596,6 +618,7 @@ int etws_rx_poll(etws_rx_ctx_t *ctx, int32_t khz, const struct cell *c, int64_t 
 
 	uint64_t frame_start = 0;
 	if (!scan_frame_start(c, &frame_start)) return -EINVAL;
+	frame_start += 2100U; /* rx_bias_cycles: align t_pss stamp with cycle_of_start() */
 	const uint64_t fresh_frame_start = frame_start;
 
 	const int32_t ppb_was = esp_sdr_get_freq_corr_ppb();

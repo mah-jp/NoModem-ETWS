@@ -123,7 +123,7 @@ const char *cell_scan_cli_help_text(void)
 		"  timescan <band | from_MHz to_MHz>       Scan for SIB16 UTC time anchor\n"
 		"  time                                    Show current SIB16 UTC anchor\n"
 		"  lock <MHz> [PCI]                        Monitor cell & ETWS (1840.0..2780.0 MHz, PCI 0..503)\n"
-		"  xtal [clear]                            Show or clear stored crystal calibration (ppb)\n"
+		"  xtal [set <ppb> | clear]                Show, store (-50000..50000 ppb), or clear crystal cal\n"
 		"  oled <rot|test>                         Flip OLED 180 deg or render test pattern\n"
 		"  etws status                             Show ETWS, clock, UART bridge, and lock prefs\n"
 		"  etws lock <show|mode <autoscan|fixed>|freq <MHz|0> [PCI]|reset>\n"
@@ -167,7 +167,7 @@ const char *cell_scan_cli_usage_for_cmd(const char *cmd)
 		return "usage: lock <MHz (1840.0..2780.0)> [PCI (0..503)]";
 	}
 	if (strcmp(cmd, "xtal") == 0) {
-		return "usage: xtal [clear]";
+		return "usage: xtal [set <-50000..50000> | clear]";
 	}
 	if (strcmp(cmd, "oled") == 0) {
 		return "usage: oled <rot | test>";

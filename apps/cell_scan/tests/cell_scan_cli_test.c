@@ -240,6 +240,8 @@ static void test_help_and_usage(void)
 
 	TEST_CONTAINS(cell_scan_cli_usage_for_cmd("lock"), "1840.0..2780.0");
 	TEST_CONTAINS(cell_scan_cli_usage_for_cmd("lock"), "0..503");
+	TEST_CONTAINS(cell_scan_cli_usage_for_cmd("xtal"), "set");
+	TEST_CONTAINS(cell_scan_cli_usage_for_cmd("xtal"), "-50000..50000");
 	TEST_CONTAINS(cell_scan_cli_usage_for_cmd("gain"), "0..80");
 	TEST_CONTAINS(cell_scan_cli_usage_for_cmd("ppb"), "-200000..200000");
 

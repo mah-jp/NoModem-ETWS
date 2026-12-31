@@ -25,7 +25,7 @@ if(CONFIG_LTE_CELL_DIR)
 endif()
 set(dsp_srcs "${dsp}/fft/float/dsps_fft4r_fc32_aes3_.S" "${dsp}/fft/fixed/dsps_fft2r_sc16_aes3.S")
 
-idf_component_register(SRCS ${c_srcs} "rotate_iq_words.S" "pie_pack.S" "pie_rotate.S" ${dsp_srcs}
+idf_component_register(SRCS ${c_srcs} "rotate_iq_words.S" "pie_pack.S" "pie_rotate.S" "pie_vit.S" ${dsp_srcs}
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS ${cell} "." "${tp}/srsran/include"
                        REQUIRES esp_sdr sdr_os)

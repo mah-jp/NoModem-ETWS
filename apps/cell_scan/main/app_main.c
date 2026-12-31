@@ -70,6 +70,7 @@ static int g_n = -1;		/* cells of the last scan, -1: none yet */
 static bool g_time_valid;
 static struct scan_time_reading g_time;
 static bool g_stored;		/* the crystal value came from NVS */
+static int g_start_rc = -1;	/* scan_task's start: 0 once the radio and the scan buffers are up */
 
 static etws_config_t g_etws_cfg;
 static etws_lock_prefs_t g_lock_prefs;
@@ -95,12 +96,11 @@ static const int32_t all_ranges[][2] = {
 	{1840000, 2025000}, {2110000, 2200000}, {2300000, 2400000}, {2483500, 2495000}, {2496000, 2690000},
 };
 
-/* After a scan: the crystal measured again on the strongest cell; stored when new or off by more than the tolerance
- * (cells drift a little). Flash is written here, with the radio idle. */
+/* After a scan: the crystal measured again on the strongest cell; stored for the crystal's temperature.
+ * Flash is written here, with the radio idle. */
 static void calibrate(void)
 {
-	enum { tolerance_ppb = 1000 };
-	int32_t ppb, stored;
+	int32_t ppb;
 	int which;
 	if (scan_xtal_measure(g_cells, g_n, &ppb, &which) != 0) return;
 	if (labs(ppb) > SCAN_XTAL_MAX_PPB) {
@@ -108,17 +108,9 @@ static void calibrate(void)
 		  (long)ppb, SCAN_XTAL_MAX_PPB / 1000);
 		return;
 	}
-	const bool have = board_xtal_load(&stored) == 0;
-	const bool store = !have || labs(stored - ppb) > tolerance_ppb;
-	P("crystal: %ld ppb (cell at %ld.%ld MHz, PCI %d)", (long)ppb, (long)(g_cells[which].khz / 1000),
-	  (long)(g_cells[which].khz % 1000 / 100), g_cells[which].pci);
-	if (!store) {
-		P(", stored %ld ppb is within %d ppb: kept\n", (long)stored, tolerance_ppb);
-		ppb = stored;
-	} else {
-		g_stored = board_xtal_store(ppb) == 0;
-		P("%s\n", g_stored ? ", stored" : ", NOT stored (NVS error)");
-	}
+	g_stored = board_xtal_store(ppb) == 0; /* a point of its curve over the temperature */
+	P("crystal: %ld ppb (cell at %ld.%ld MHz, PCI %d)%s\n", (long)ppb, (long)(g_cells[which].khz / 1000),
+	  (long)(g_cells[which].khz % 1000 / 100), g_cells[which].pci, g_stored ? ", stored" : ", NOT stored (NVS error)");
 	(void)esp_sdr_set_freq_corr_ppb(ppb);
 }
 
@@ -217,15 +209,27 @@ static void cmd_time(void)
 	  g_time.unix_ms + elapsed_ms, g_time.unix_ms, elapsed_ms);
 }
 
-/* xtal: the stored crystal value; xtal clear: forget it (the next scan measures again). */
+/* xtal: the stored crystal value; xtal set <ppb>: store by hand; xtal clear: forget it (the next scan measures again). */
 static void cmd_xtal(char **w, int n)
 {
 	int32_t ppb;
 	if (n == 2 && !strcmp(w[1], "clear")) {
 		g_stored = false;
+		(void)esp_sdr_set_freq_corr_ppb(0); /* a wrong value typed by hand must not spoil the next scan */
 		int xrc = board_xtal_clear();
 		if (xrc == 0) P("xtal: cleared; the next scan measures it again\n");
 		else P("xtal: board_xtal_clear failed (%d: %s)\n", xrc, etws_strerror(xrc));
+	} else if (n == 3 && !strcmp(w[1], "set")) {
+		long v = 0;
+		if (!cell_scan_parse_int_range(w[2], -ESP_SDR_FREQ_CORR_MAX_PPB, ESP_SDR_FREQ_CORR_MAX_PPB, &v)) {
+			P("xtal: give a whole number within +-%d ppb\n", ESP_SDR_FREQ_CORR_MAX_PPB);
+		} else if (board_xtal_store((int32_t)v) != 0) {
+			P("xtal: NOT stored (NVS error)\n");
+		} else {
+			g_stored = true;
+			(void)esp_sdr_set_freq_corr_ppb((int32_t)v);
+			P("xtal: %ld ppb (stored)\n", v);
+		}
 	} else if (n == 1) {
 		if (board_xtal_load(&ppb) == 0) {
 			P("xtal: %ld ppb (stored)\n", (long)ppb);
@@ -1376,6 +1380,14 @@ static void cmd_autoscan(char **w, int n)
 	run_autoscan_flow(false, do_lock);
 }
 
+/* The commands that need the radio or the scan buffers (scan_init). */
+static bool needs_radio(const char *c)
+{
+	return !strcmp(c, "scan") || !strcmp(c, "autoscan") || !strcmp(c, "timescan") ||
+	       !strcmp(c, "lock") || !strcmp(c, "selftest") || !strcmp(c, "diag") ||
+	       !strcmp(c, "gain");
+}
+
 static bool run(char **w, int n)
 {
 	if (!strcmp(w[0], "help") || !strcmp(w[0], "?")) {
@@ -1387,6 +1399,10 @@ static bool run(char **w, int n)
 			}
 		}
 		P("%s\n", cell_scan_cli_help_text());
+		return true;
+	}
+	if (g_start_rc != 0 && needs_radio(w[0])) {
+		P("%s: not available, the start failed (%d); see the lines printed after reset\n", w[0], g_start_rc);
 		return true;
 	}
 	if (!strcmp(w[0], "scan")) {
@@ -1631,14 +1647,17 @@ static void scan_task(void *arg)
 	/* The decoders' 27 KB work arena first, while the internal heap is still in one piece. */
 	const char *fail_step = "pusch_arena_init";
 	int rc = pusch_arena_init();
+	board_xtal_watch(ppb, NULL); /* a measured value is stored for the crystal's temperature */
 	if (rc == 0) { fail_step = "esp_sdr_set_freq_corr_ppb"; rc = esp_sdr_set_freq_corr_ppb(ppb); }
 	if (rc == 0) { fail_step = "esp_sdr_init"; rc = esp_sdr_init(); }
-	if (rc == 0) { fail_step = "esp_sdr_rx_set_lpf"; rc = esp_sdr_rx_set_lpf(0); }
+	/* About 21 MHz wide: a 20 MHz cell passes. At 0 (69 MHz) carriers 16 and 32 MHz away fold onto the PBCH. */
+	if (rc == 0) { fail_step = "esp_sdr_rx_set_lpf"; rc = esp_sdr_rx_set_lpf(32); }
 	if (rc == 0) { fail_step = "esp_sdr_rx_set_gain"; rc = esp_sdr_rx_set_gain(40); }
 	if (rc == 0) { fail_step = "scan_init"; rc = scan_init(); }
+	g_start_rc = rc;
 	if (rc != 0) P("cell_scan: start failed at %s: %d (%s)\n", fail_step, rc, etws_strerror(rc));
 	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: help/?, scan [band | from to], autoscan [lock], lock <MHz> [PCI], "
-	       "xtal [clear], timescan, time, etws [lock ...], buzzer, selftest, diag <MHz>\n",
+	       "xtal [set <ppb> | clear], timescan, time, etws [lock ...], buzzer, selftest, diag <MHz>\n",
 	       (long)ppb, g_stored ? "stored" : "not measured yet");
 	oled_meter_init();
 	init_etws_subsystems();

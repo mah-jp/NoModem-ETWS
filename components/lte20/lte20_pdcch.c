@@ -223,28 +223,19 @@ static void rate_order(int d, uint8_t *order)
 /* Tail-biting Viterbi: rate 1/3, constraint length 7, generators 133, 171, 165 */
 
 static uint8_t vit_out[64]; /* the 3 coded bits of (state, input 0); input 1 flips all three */
-/* Per butterfly j: the sign of each received value in the branch metric of (2 j, input 0); the other three
- * branches are -, -, + that. [k][i][lane]: butterfly 8 k + lane, received value i. */
-static int16_t vit_sign[4][3][8] __attribute__((aligned(16)));
 
 static void vit_init(void)
 {
 	static const uint8_t gen[3] = {0133, 0171, 0165};
 
-	if (vit_sign[0][0][0] != 0) return;
+	if (vit_out[1] != 0) return;
 	for (unsigned s = 0; s < 64; s++) {
 		unsigned out = 0;
 
 		for (int g = 0; g < 3; g++) out = (out << 1) | (unsigned)__builtin_parity(s & gen[g]);
 		vit_out[s] = (uint8_t)out;
 	}
-	for (int j = 0; j < 32; j++) {
-		for (int i = 0; i < 3; i++) vit_sign[j / 8][i][j % 8] = (vit_out[2 * j] >> (2 - i)) & 1U ? -1 : 1;
-	}
 }
-
-void l20_vit_pie(int16_t *m, const int16_t *y, int steps, uint8_t *trace, const int16_t *sign, int16_t *tmp);
-#define l20_vit l20_vit_pie
 
 /* The longest word (format 2, 67 bits) runs one more step at the end: the kernel takes even counts. */
 enum { vit_wrap = 24, vit_steps = dci_max + 2 * vit_wrap + 1 };
@@ -267,7 +258,7 @@ static __attribute__((noinline)) void viterbi(const int16_t *soft, int d, uint8_
 	for (int done = 0; done < steps;) {
 		const int n = MIN(16, steps - done);
 
-		l20_vit(metric, y + 3 * done, n, trace + 64 * done, vit_sign[0][0], tmp);
+		pie_vit_core(metric, y + 3 * done, n, trace + 64 * done, pie_vit_sign[0][0], tmp);
 		done += n;
 		const int16_t base = metric[0];
 

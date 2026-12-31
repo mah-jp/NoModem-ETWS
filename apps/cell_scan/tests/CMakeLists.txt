@@ -175,3 +175,20 @@ add_executable(cell_scan_cli_test
 target_include_directories(cell_scan_cli_test PRIVATE "${MAIN_DIR}")
 target_link_libraries(cell_scan_cli_test PRIVATE m)
 add_test(NAME cell_scan_cli_test COMMAND cell_scan_cli_test)
+
+# Candidate priority (PR #30), MIB eligibility (PR #48), and TDD/FDD layout distinctness
+add_executable(candidates_test candidates_test.c)
+target_include_directories(candidates_test PRIVATE "${MAIN_DIR}")
+add_test(NAME candidates_test COMMAND candidates_test)
+
+# All four LTE sync layouts (FDD/TDD x normal/extended CP) + quiet-tail guard (PR #31, PR #65)
+add_executable(sync_test
+    sync_test.c
+    "${MAIN_DIR}/pss.c"
+    "${MAIN_DIR}/sss.c"
+    "${MAIN_DIR}/synth.c"
+)
+target_include_directories(sync_test PRIVATE "${MAIN_DIR}")
+target_compile_definitions(sync_test PRIVATE _GNU_SOURCE)
+target_link_libraries(sync_test PRIVATE m)
+add_test(NAME sync_test COMMAND sync_test)

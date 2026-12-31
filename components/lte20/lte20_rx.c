@@ -195,7 +195,7 @@ int lte20_rx_capture_n(struct lte20_cell *cell, uint32_t sf_abs, unsigned sample
 	const int64_t n = (int64_t)sf_abs - (int64_t)cell->ref_sf;
 
 	if (n >= 500) {
-		cell->rate_q16 += (int32_t)(((err_cycles << 16) / n) / 2);
+		cell->rate_q16 += (int32_t)(err_cycles * 65536 / n / 2);
 		cell->rate_q16 = CLAMP(cell->rate_q16, -4 * 65536, 4 * 65536);
 	}
 	if (n > 0) {

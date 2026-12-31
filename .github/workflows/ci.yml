@@ -1,0 +1,25 @@
+# Runs host unit tests and verifies the receive-only cell_scan firmware build on push and pull requests.
+name: ci
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run host tests (CMake/CTest ASan+UBSan, component tests, Arduino syntax)
+        run: ./apps/cell_scan/tests/run_host_tests.sh
+  build-cell-scan:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Build cell_scan (esp32s3, runs no_tx.cmake)"
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          cd apps/cell_scan
+          idf.py -B build set-target esp32s3
+          idf.py -B build build

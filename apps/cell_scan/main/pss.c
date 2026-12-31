@@ -144,12 +144,13 @@ void pss_search(const float *x, int n, int shifts, struct pss_hit *hit)
 	fft1024_fwd(xc);
 	for (int k = 0; k < nfft; k++) xc[2 * k + 1] = -xc[2 * k + 1];
 	/* 1 / window energy per lag. */
-	float energy = 0;
+	float energy = 0, quiet = 1e-9f; /* below it the running sum is rounding only (silence after a strong part) */
+	for (int k = 0; k < 2 * n; k++) quiet += 1e-5f * x[k] * x[k];
 	for (int m = 0; m < CS_PSS_LEN - 1; m++) energy += x[2 * m] * x[2 * m] + x[2 * m + 1] * x[2 * m + 1];
 	for (int l = 0; l < lags; l++) {
 		const float *e = x + 2 * (l + CS_PSS_LEN - 1);
 		energy += e[0] * e[0] + e[1] * e[1];
-		inv_e[l] = energy > 1e-9f ? 1.0f / (energy * (float)nfft * (float)nfft) : 0.0f;
+		inv_e[l] = energy > quiet ? 1.0f / (energy * (float)nfft * (float)nfft) : 0.0f;
 		energy -= x[2 * l] * x[2 * l] + x[2 * l + 1] * x[2 * l + 1];
 	}
 	memset(lagmax, 0, sizeof(float) * lags);

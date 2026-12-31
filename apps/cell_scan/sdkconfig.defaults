@@ -16,3 +16,5 @@ CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+# keep watchdog tick handler in IRAM instead of ROM stub (avoids 12h+ continuous-run ROM panic 0x40000deb)
+CONFIG_HAL_WDT_USE_ROM_IMPL=n

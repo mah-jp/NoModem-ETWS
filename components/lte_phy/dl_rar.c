@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-24: accepted P-RNTI (0xFFFE) in common_dl_rnti() and added esp_sdr_common_dl_from_capture(). */
+/* Modified by Masahiko Ohkubo (mah-jp) on 2026-12-31: ported upstream DC offset subtraction/re-measurement,
+ * vectorized tail-biting Viterbi (pie_vit_core/pie_vit_pack), and 4-port weak PBCH smoothed pilot retry (MIB_SMOOTH). */
 // Written for this project except rm_isdummy, which follows srsRAN 4G's srsran_rm_turbo_rx (rm_turbo.c).
 // Onboard LTE downlink decoder: 16 MS/s captures resampled to 15.36 MS/s, CP removed, 1024-point FFTs.
 #include <errno.h>
@@ -79,6 +81,23 @@ static cplxf g_h2[1], g_h3[1];
 static float g_cfo_hz;
 void esp_sdr_dl_set_cfo(float hz) { g_cfo_hz = hz; }
 float esp_sdr_dl_get_cfo(void) { return g_cfo_hz; }
+/* The receiver's own DC, from the last sync or whole subframe: it moves with each retune. Left in, the CFO correction
+ * moves it between the subcarriers at the carrier's centre: with 20 counts on a weak signal the data blocks there fail
+ * from 2.3 kHz on, the DCIs do not. */
+static float g_dc_i, g_dc_q, g_level = 1.0f;
+float esp_sdr_dl_level(void) { return g_level; }
+static void measure_dc(const uint32_t *words, int n, int step)
+{
+	int32_t i = 0, q = 0, count = 0;
+	int64_t power = 0;
+	for (int k = 0; k < n; k += step, count++) {
+		const int a = esp_sdr_rx_i(words[k]), b = esp_sdr_rx_q(words[k]);
+		i += a, q += b, power += a * a + b * b;
+	}
+	g_dc_i = (float)i / (float)count;
+	g_dc_q = (float)q / (float)count;
+	g_level = sqrtf(fmaxf((float)power / (float)count - g_dc_i * g_dc_i - g_dc_q * g_dc_q, 1.0f));
+}
 
 /* sc16 block-float FFT path: the fast path scales the resampled td to int16, runs fft1024_fwd_sc16 (~4x the
  * float kernel) and widens back; other demods use the float FFT. */
@@ -111,14 +130,15 @@ static __attribute__((noclone)) void demod_full_symbol(const uint32_t *w, int nw
 	int base = (int)(pos0 / RS_UP);
 	int ph = (int)(pos0 - (long)base * RS_UP);
 	if (ph < 0) { ph += RS_UP; base--; }
+	const float dc_i = g_dc_i, dc_q = g_dc_q;	/* not read again in the loop */
 	const float inv_up = 1.0f / (float)RS_UP;
 	bool all_samples = base >= 0 && base + (NFFT * RS_DOWN) / RS_UP + 2 <= nw;
 	uint32_t first_word = capture_word(w, nw, base, all_samples);
-	float a0r = esp_sdr_rx_i(first_word), a0i = esp_sdr_rx_q(first_word);
+	float a0r = esp_sdr_rx_i(first_word) - dc_i, a0i = esp_sdr_rx_q(first_word) - dc_q;
 	for (int i = 0; i < NFFT; i++) {
 		float frac = (float)ph * inv_up;
 		uint32_t next = capture_word(w, nw, ++base, all_samples);
-		float a1r = esp_sdr_rx_i(next), a1i = esp_sdr_rx_q(next);
+		float a1r = esp_sdr_rx_i(next) - dc_i, a1i = esp_sdr_rx_q(next) - dc_q;
 		float xr = a0r + (a1r - a0r) * frac;
 		float xi = a0i + (a1i - a0i) * frac;
 		/* At 25/24 the right endpoint becomes the next left one, except when the phase wraps. */
@@ -128,8 +148,8 @@ static __attribute__((noclone)) void demod_full_symbol(const uint32_t *w, int nw
 		if (ph >= RS_UP) {
 			ph -= RS_UP;
 			next = capture_word(w, nw, ++base, all_samples);
-			a0r = esp_sdr_rx_i(next);
-			a0i = esp_sdr_rx_q(next);
+			a0r = esp_sdr_rx_i(next) - dc_i;
+			a0i = esp_sdr_rx_q(next) - dc_q;
 		}
 		float outr, outi;
 		if (cfo_on) {
@@ -176,14 +196,15 @@ static void demod_fast16(const uint32_t *w, int nw, int start, int osym, int16_t
 	int base = (int)(pos0 / RS_UP);
 	int ph = (int)(pos0 - (long)base * RS_UP);
 	if (ph < 0) { ph += RS_UP; base--; }
+	const float dc_i = g_dc_i, dc_q = g_dc_q;	/* not read again in the loop */
 	const float inv_up = 1.0f / (float)RS_UP;
 	bool all_samples = base >= 0 && base + (NFFT * RS_DOWN) / RS_UP + 2 <= nw;
 	uint32_t first_word = capture_word(w, nw, base, all_samples);
-	float a0r = esp_sdr_rx_i(first_word), a0i = esp_sdr_rx_q(first_word);
+	float a0r = esp_sdr_rx_i(first_word) - dc_i, a0i = esp_sdr_rx_q(first_word) - dc_q;
 	for (int i = 0; i < NFFT; i++) {
 		float frac = (float)ph * inv_up;
 		uint32_t next = capture_word(w, nw, ++base, all_samples);
-		float a1r = esp_sdr_rx_i(next), a1i = esp_sdr_rx_q(next);
+		float a1r = esp_sdr_rx_i(next) - dc_i, a1i = esp_sdr_rx_q(next) - dc_q;
 		float xr = a0r + (a1r - a0r) * frac;
 		float xi = a0i + (a1i - a0i) * frac;
 		ph += RS_DOWN - RS_UP;
@@ -192,8 +213,8 @@ static void demod_fast16(const uint32_t *w, int nw, int start, int osym, int16_t
 		if (ph >= RS_UP) {
 			ph -= RS_UP;
 			next = capture_word(w, nw, ++base, all_samples);
-			a0r = esp_sdr_rx_i(next);
-			a0i = esp_sdr_rx_q(next);
+			a0r = esp_sdr_rx_i(next) - dc_i;
+			a0i = esp_sdr_rx_q(next) - dc_q;
 		}
 		float outr, outi;
 		if (cfo_on) {
@@ -612,6 +633,7 @@ static int refine_cp_symbols(const uint32_t *words, int n, int nominal, int radi
 int esp_sdr_dl_refine_cp_status(const uint32_t *words, int n, int nominal, int radius,
 				bool reject_edge, bool *locked)
 {
+	if (n >= 8000) measure_dc(words, n, 4); /* half a subframe or more: a word of the cell's own is no DC */
 	bool found;
 	int at = refine_cp_symbols(words, n, nominal, radius, reject_edge, &found);
 	if (locked) *locked = found;
@@ -643,12 +665,8 @@ int esp_sdr_dl_sync_timing(const uint32_t* words, int n, int* slot16_out)
 	for (int b = 0; b < NFB; b++) { fr[b] = 0; fi[b] = 0; }
 	const int lag = 1067;
 	/* DC (LO leakage) biases the CFO toward 0: remove the capture mean first. */
-	int32_t sum_i = 0, sum_q = 0;
-	for (int k = 0; k < n; k++) {
-		sum_i += esp_sdr_rx_i(words[k]);
-		sum_q += esp_sdr_rx_q(words[k]);
-	}
-	const float mi = (float)sum_i / (float)n, mq = (float)sum_q / (float)n, mm = mi * mi + mq * mq;
+	measure_dc(words, n, 1);
+	const float mi = g_dc_i, mq = g_dc_q, mm = mi * mi + mq * mq;
 	/* fr += (a - m) conj(b - m) per bin: integer products per FBIN samples, mean terms once per group. */
 	for (int k0 = 0, b = 0; k0 + lag < n; k0 += FBIN, b = b + 1 == NFB ? 0 : b + 1) {
 		const int k1 = k0 + FBIN < n - lag ? k0 + FBIN : n - lag;
@@ -1062,7 +1080,14 @@ static const uint8_t CONV_PERM[32] = {1,17,9,25,5,21,13,29,3,19,11,27,7,23,15,31
 				      0,16,8,24,4,20,12,28,2,18,10,26,6,22,14,30};
 static int parity7(unsigned v) { v &= 0x7F; v ^= v >> 4; v ^= v >> 2; v ^= v >> 1; return v & 1; }
 
-static unsigned viterbi_best_state(const int32_t *score)
+/* The sign of each received value (generator g) in the branch metric of butterfly j (states 2 j, 2 j + 1), for pie_vit_core(). */
+#define VIT_SIGN(j, g) (__builtin_parity(2 * (j) & (g)) ? -1 : 1)
+#define VIT_SIGN8(j, g) {VIT_SIGN(j, g), VIT_SIGN(j + 1, g), VIT_SIGN(j + 2, g), VIT_SIGN(j + 3, g), \
+			 VIT_SIGN(j + 4, g), VIT_SIGN(j + 5, g), VIT_SIGN(j + 6, g), VIT_SIGN(j + 7, g)}
+#define VIT_SIGN24(j) {VIT_SIGN8(j, 0133), VIT_SIGN8(j, 0171), VIT_SIGN8(j, 0165)}
+const int16_t pie_vit_sign[4][3][8] __attribute__((aligned(16))) = {VIT_SIGN24(0), VIT_SIGN24(8), VIT_SIGN24(16), VIT_SIGN24(24)};
+
+static unsigned viterbi_best_state(const int16_t *score)
 {
 	unsigned state = 0;
 	for (unsigned i = 1; i < 64; i++) {
@@ -1073,23 +1098,59 @@ static unsigned viterbi_best_state(const int32_t *score)
 	return state;
 }
 
-static unsigned viterbi_traceback(const uint64_t *trace, int nbits, unsigned state, uint8_t *out)
+/* From the state after step end - 1 back to the one before step first. */
+static unsigned viterbi_traceback(const uint8_t *trace, int first, int end, unsigned state, uint8_t *out)
 {
-	for (int t = nbits - 1; t >= 0; t--) {
+	for (int t = end - 1; t >= first; t--) {
 		if (out) {
-			out[t] = state >> 5;
+			out[t - first] = state >> 5;
 		}
-		state = ((state << 1) & 63U) | ((trace[t] >> state) & 1U);
+		state = ((state << 1) & 63U) | ((trace[(t >> 3) * 64 + (int)state] >> (t & 7)) & 1U);
 	}
 	return state;
 }
 
+#ifndef __XTENSA__
+/* The host's model of pie_vit.S: butterfly j takes old states 2 j, 2 j + 1 to new states j, j + 32. */
+static int vit_sat(int v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
+void pie_vit_core(int16_t *m, const int16_t *y, int steps, uint8_t *trace, const int16_t *sign, int16_t *tmp)
+{
+	for (int s = 0; s < steps; s++, y += 3, trace += 64) {
+		const int16_t *in = s & 1 ? tmp : m;
+		int16_t *to = s & 1 ? m : tmp;
+		for (int j = 0; j < 32; j++) {
+			const int16_t *g = sign + 24 * (j / 8) + j % 8;
+			const int bm = vit_sat(vit_sat(y[0] * g[0] + y[1] * g[8]) + y[2] * g[16]);
+			const int low = vit_sat(in[2 * j] + bm), low_odd = vit_sat(in[2 * j + 1] - bm);
+			const int high = vit_sat(in[2 * j] - bm), high_odd = vit_sat(in[2 * j + 1] + bm);
+			trace[(j / 16) * 32 + j % 16] = low_odd > low ? 0xff : 0;
+			trace[(j / 16) * 32 + j % 16 + 16] = high_odd > high ? 0xff : 0;
+			to[j] = (int16_t)(low_odd > low ? low_odd : low);
+			to[j + 32] = (int16_t)(high_odd > high ? high_odd : high);
+		}
+	}
+}
+void pie_vit_pack(const uint32_t steps[8][16], uint32_t trace[16])
+{
+	for (int i = 0; i < 16; i++) {
+		uint32_t bits = 0;
+		for (int t = 7; t >= 0; t--) bits = bits << 1 | (steps[t][i] & 0x01010101U);
+		trace[(i & 3) | (i & 4) << 1 | (i & 8) >> 1] = bits;
+	}
+}
+#endif
+
+/* tb_viterbi()'s trace memory for n bits, in uint64_t: 64 bytes for each 8 of its 3 n steps, 16-byte aligned. */
+#define VIT_TRACE(n) ((3 * (n) + 7) / 8 * 8)
+
 /* Positive LLR = coded bit 0. A best path with equal start and end states solves the tail-biting constraint;
- * else continue wrap-around and take the middle traversal. */
+ * else continue wrap-around and take the middle traversal. The add-compare-select runs on the vector unit: soft
+ * values within +-384, so that the int16 metrics, rebased every 16 steps, never saturate (their spread is 36 times
+ * that at most, 16 steps add 48 times). An equal pair keeps the even old state. */
 static bool tb_viterbi(const float *llr, int nbits, uint8_t *out, uint64_t *tb, bool try_first,
 		       const volatile bool *stop)
 {
-	int16_t soft[3 * 64]; /* up to the 59-bit DCI 2 word with CRC (dl_crnti.c) */
+	int16_t soft[3 * (59 + 7)]; /* up to the 59-bit DCI 2 word with CRC (dl_crnti.c), its first 7 steps again */
 	float peak = 1e-12f;
 	for (int i = 0; i < 3 * nbits; i++) {
 		float magnitude = fabsf(llr[i]);
@@ -1097,61 +1158,37 @@ static bool tb_viterbi(const float *llr, int nbits, uint8_t *out, uint64_t *tb, 
 			peak = magnitude;
 		}
 	}
-	float scale = 4096.0f / peak;
+	float scale = 384.0f / peak;
 	for (int i = 0; i < 3 * nbits; i++) {
 		soft[i] = (int16_t)(llr[i] * scale);
 	}
+	memcpy(soft + 3 * nbits, soft, 3 * 7 * sizeof(*soft));
 
-	uint8_t branch[32];
-	for (unsigned i = 0; i < sizeof(branch); i++) {
-		unsigned reg = 2 * i;
-		branch[i] = parity7(reg & 0133U) | (parity7(reg & 0171U) << 1) |
-			    (parity7(reg & 0165U) << 2);
-	}
-
-	int32_t buffers[2][64] = {{0}};
-	int32_t *previous = buffers[0];
-	int32_t *next = buffers[1];
-	for (int copy = 0; copy < 3; copy++) {
+	int16_t metric[64] __attribute__((aligned(16))) = {0}, tmp[96] __attribute__((aligned(16)));
+	uint32_t steps[8][16] __attribute__((aligned(16)));
+	uint8_t *trace = (uint8_t *)tb;
+	for (int t = 0, end = try_first ? nbits : 3 * nbits;;) {
 		/* The other core found the grant: abandon this candidate. */
 		if (stop && *stop) return false;
-		const int16_t *input = soft;
-		for (int i = 0; i < nbits; i++, input += 3) {
-			int metric[8];
-			for (unsigned bits = 0; bits < 8; bits++) {
-				metric[bits] = (bits & 1 ? -input[0] : input[0]) +
-					       (bits & 2 ? -input[1] : input[1]) +
-					       (bits & 4 ? -input[2] : input[2]);
-			}
-			uint32_t low = 0, high = 0;
-			for (int state = 31; state >= 0; state--) {
-				int even = previous[2 * state];
-				int odd = previous[2 * state + 1];
-				int bm = metric[branch[state]];
-				/* Both edge bits occur in each polynomial: flipping one reverses the branch metric, both restore it. */
-				bool choose_low_odd = odd - bm > even + bm;
-				bool choose_high_odd = odd + bm > even - bm;
-				next[state] = choose_low_odd ? odd - bm : even + bm;
-				next[state + 32] = choose_high_odd ? odd + bm : even - bm;
-				low = (low << 1) | choose_low_odd;
-				high = (high << 1) | choose_high_odd;
-			}
-			tb[copy * nbits + i] = ((uint64_t)high << 32) | low;
-			int32_t *swap = previous;
-			previous = next;
-			next = swap;
+		/* Up to the next multiple of 8, or to end; an odd end takes one step more, then tmp holds the metrics at end. */
+		const int left = (end - t + 1) & ~1, n = 8 - (t & 7) < left ? 8 - (t & 7) : left;
+		pie_vit_core(metric, soft + 3 * (t % nbits), n, (uint8_t *)steps[t & 7], pie_vit_sign[0][0], tmp);
+		pie_vit_pack(steps, (uint32_t *)(trace + (t >> 3) * 64));
+		t += n;
+		if ((t & 15) == 0) {
+			const int16_t base = metric[0];
+			for (int i = 0; i < 64; i++) metric[i] = (int16_t)(metric[i] - base);
 		}
-		if (copy == 0 && try_first) {
-			unsigned last = viterbi_best_state(previous);
-			if (viterbi_traceback(tb, nbits, last, out) == last) {
-				return true;
-			}
+		if (t < end) continue;
+		unsigned last = viterbi_best_state(end & 1 ? tmp : metric);
+		if (end == 3 * nbits) {
+			last = viterbi_traceback(trace, 2 * nbits, end, last, NULL);
+			(void)viterbi_traceback(trace, nbits, 2 * nbits, last, out);
+			return true;
 		}
+		if (viterbi_traceback(trace, 0, nbits, last, out) == last) return true;
+		end = 3 * nbits;
 	}
-	unsigned last = viterbi_best_state(previous);
-	unsigned middle = viterbi_traceback(tb + 2 * nbits, nbits, last, NULL);
-	(void)viterbi_traceback(tb + nbits, nbits, middle, out);
-	return true;
 }
 
 /* SFBC matched filter of one RE pair, given each port's channel summed over the pair. */
@@ -1603,7 +1640,7 @@ static bool pdcch_candidate(const float *candidate, int aggregation,
 					pdcch_exact_codeword(llr, bits);
 	if (!exact) {
 		if (exact_only) return false;
-		uint64_t trace[3 * dci_bits];
+		uint64_t trace[VIT_TRACE(dci_bits)] __attribute__((aligned(16)));
 		if (!tb_viterbi(llr, dci_bits, bits, trace, true, stop)) return false;
 	}
 	unsigned expected = dl_crc16(bits, dci_payload_bits);
@@ -2228,31 +2265,34 @@ int esp_sdr_msg4_from_capture(const uint32_t *words, int n, int start, int subfr
 	return rc < 0 ? rc : crc ? grant.K / 8 - ESP_SDR_RAR_CRC_BYTES : 0;
 }
 
+enum mib_mode { MIB_NORMAL, MIB_FSTD, MIB_SMOOTH };
+
 #if CONFIG_LTE_PHY_ANY_CELL
-/* 4 ports: SFBC-FSTD (36.211 6.3.4.3), the pairs alternate between ports 0/2 and 1/3 (2 and 3 from symbol 8). Tried
- * when the 2-port demodulation (also right for 1 port) gives no CRC. */
-static bool g_mib_fstd;
-static int mib_decode_once(const uint32_t* words, int n, int start, struct esp_sdr_mib* mib);
-DL_COLD int esp_sdr_mib_decode(const uint32_t* words, int n, int start, struct esp_sdr_mib* mib)
+/* Weak four-port retry: triangular average (rms ~7 pilot spacings), evaluated
+ * only at the knots needed to interpolate the central six RB. Reuse ref. */
+static void mib_smooth(cplxf *h, cplxf *tmp)
 {
-	g_mib_fstd = false;
-	int ret = mib_decode_once(words, n, start, mib);
-	if (ret == 0) {
-		g_mib_fstd = true;
-		ret = mib_decode_once(words, n, start, mib);
-		if (ret == 1 && mib->ports != 4) {
-			memset(mib, 0, sizeof(*mib));
-			ret = 0;
-		}
+	const int first = (NCRS - 12) / 2 - 1, last = (NCRS + 12) / 2;
+	for (int i = first; i <= last; i++) {
+		cplxf sum = 17.0f * h[i];
+		for (int d = 1; d < 17; d++) sum += (17 - d) * (h[i - d] + h[i + d]);
+		tmp[i] = sum * (1.0f / (17 * 17));
 	}
-	return ret;
+	for (int i = first; i <= last; i++) h[i] = tmp[i];
 }
-#define MIB_DECODE mib_decode_once
-#else
-#define MIB_DECODE esp_sdr_mib_decode
+
+static bool mib_has_pilots(int n, int start)
+{
+	int off[NSYM];
+	sym_offsets(off);
+	/* The last interpolated output consumes a right neighbour too. */
+	int64_t last = (int64_t)start + off[11] + NFFT - 1;
+	return start >= -off[7] && last * RS_DOWN / RS_UP + 1 < n;
+}
 #endif
 
-DL_COLD int MIB_DECODE(const uint32_t* words, int n, int start, struct esp_sdr_mib* mib)
+static DL_COLD int mib_decode_once(const uint32_t* words, int n, int start, struct esp_sdr_mib* mib,
+				   enum mib_mode mode)
 {
 	memset(mib, 0, sizeof(*mib));
 	pusch_arena_reset();
@@ -2268,7 +2308,7 @@ DL_COLD int MIB_DECODE(const uint32_t* words, int n, int start, struct esp_sdr_m
 	cplxf *hp2 = pusch_arena_alloc(sizeof(cplxf) * NCRS), *hp3 = pusch_arena_alloc(sizeof(cplxf) * NCRS);
 	if (!hp2 || !hp3) return -13;
 	int off2 = 0, off3 = 0;
-	if (g_mib_fstd) {
+	if (mode != MIB_NORMAL) {
 		demod_symbol(words, n, start, 8, td);
 		crs_ref(1, 1, 1, ref, kp, sb);
 		off2 = kp[0];
@@ -2277,6 +2317,8 @@ DL_COLD int MIB_DECODE(const uint32_t* words, int n, int start, struct esp_sdr_m
 		off3 = kp[0];
 		for (int i = 0; i < NCRS; i++) hp3[i] = grid_at(td, kp[i]) * conjf(ref[i]);
 	}
+#else
+	(void)mode;
 #endif
 	demod_symbol(words, n, start, 7, td);
 	crs_ref(1, 0, 0, ref, kp, sb);
@@ -2285,6 +2327,23 @@ DL_COLD int MIB_DECODE(const uint32_t* words, int n, int start, struct esp_sdr_m
 	crs_ref(1, 0, 1, ref, kp, sb);
 	int off1 = kp[0];
 	for (int i = 0; i < NCRS; i++) hp1[i] = grid_at(td, kp[i]) * conjf(ref[i]);
+#if CONFIG_LTE_PHY_ANY_CELL
+	if (mode == MIB_SMOOTH) {
+		demod_symbol(words, n, start, 11, td);
+		for (int port = 0; port < 2; port++) {
+			/* Slot symbol 4 swaps the combs. Align to symbol 0 before averaging. */
+			crs_ref(1, 4, 1 - port, ref, kp, sb);
+			for (int i = 0; i < NCRS; i++) ref[i] = grid_at(td, kp[i]) * conjf(ref[i]);
+			cplxf *h = port ? hp1 : hp0;
+			int off = port ? off1 : off0;
+			for (int i = 0; i < NCRS; i++) h[i] = 0.5f * (h[i] + crs_interp(ref, kp[0], 6 * i + off));
+			mib_smooth(h, ref);
+		}
+		mib_smooth(hp2, ref);
+		mib_smooth(hp3, ref);
+		demod_symbol(words, n, start, 7, td);
+	}
+#endif
 	int m = 0;
 	const int vs3 = (PCI % 6) % 3;
 	for (int l = 7; l <= 10; l++) {
@@ -2300,14 +2359,15 @@ DL_COLD int MIB_DECODE(const uint32_t* words, int n, int start, struct esp_sdr_m
 			cplxf h0 = 0.5f * (crs_interp(hp0, off0, ka) + crs_interp(hp0, off0, kb));
 			cplxf h1 = 0.5f * (crs_interp(hp1, off1, ka) + crs_interp(hp1, off1, kb));
 #if CONFIG_LTE_PHY_ANY_CELL
-			if (g_mib_fstd && (p / 2) % 2 == 0) {	/* ports 0 and 2 */
+			if (mode != MIB_NORMAL && (p / 2) % 2 == 0) {	/* ports 0 and 2 */
 				h1 = 0.5f * (crs_interp(hp2, off2, ka) + crs_interp(hp2, off2, kb));
-			} else if (g_mib_fstd) {		/* ports 1 and 3 */
+			} else if (mode != MIB_NORMAL) {		/* ports 1 and 3 */
 				h0 = h1;
 				h1 = 0.5f * (crs_interp(hp3, off3, ka) + crs_interp(hp3, off3, kb));
 			}
 #endif
-			float nn = crealf(h0 * conjf(h0) + h1 * conjf(h1)) + 1e-9f;
+			/* Keep matched-filter reliability on the retry; don't amplify fades. */
+			float nn = mode == MIB_SMOOTH ? 1.0f : crealf(h0 * conjf(h0) + h1 * conjf(h1)) + 1e-9f;
 			cplxf d0 = (conjf(h0) * r0 + h1 * conjf(r1)) / nn;
 			cplxf d1 = (conjf(h0) * r1 - h1 * conjf(r0)) / nn;
 			if (m + 4 <= 480) {
@@ -2325,7 +2385,7 @@ DL_COLD int MIB_DECODE(const uint32_t* words, int n, int start, struct esp_sdr_m
 	float* seq = pusch_arena_alloc(sizeof(float) * 480);
 	float* acc = pusch_arena_alloc(sizeof(float) * 120);
 	float* pm = pusch_arena_alloc(sizeof(float) * 64);
-	uint64_t* tb = pusch_arena_alloc(sizeof(uint64_t) * 3 * 40);
+	uint64_t* tb = pusch_arena_alloc(sizeof(uint64_t) * VIT_TRACE(40));
 	if (!seq || !acc || !pm || !tb) return -13;
 	srsran_sequence_state_t st;
 	srsran_sequence_state_init(&st, PCI);
@@ -2340,10 +2400,20 @@ DL_COLD int MIB_DECODE(const uint32_t* words, int n, int start, struct esp_sdr_m
 	}
 	float llr[120];
 	uint8_t bits[40];
+	float energy = 0;
+	if (mode == MIB_SMOOTH)
+		for (int e = 0; e < 480; e++) energy += soft[e] * soft[e];
 	for (int seg = 0; seg < 4; seg++) {
 		srsran_sequence_state_gen_f(&st, 1.0f, seq, 480);       /* segment seg of the 1920 */
 		for (int i = 0; i < 120; i++) acc[i] = 0;
 		for (int e = 0; e < 480; e++) acc[e % 120] += soft[e] * seq[e];
+		if (mode == MIB_SMOOTH) {
+			/* Repeated bits add coherently (4x energy vs 1x for noise).
+			 * Require a margin above noise and reject silence before Viterbi. */
+			float combined = 0;
+			for (int i = 0; i < 120; i++) combined += acc[i] * acc[i];
+			if (!(combined > 1.25f * energy)) continue;
+		}
 		for (int i = 0; i < 120; i++) llr[wmap[i]] = acc[i];
 		(void)tb_viterbi(llr, 40, bits, tb, false, NULL);
 		unsigned crc = dl_crc16(bits, 24);
@@ -2370,6 +2440,24 @@ DL_COLD int MIB_DECODE(const uint32_t* words, int n, int start, struct esp_sdr_m
 		}
 	}
 	return 0;
+}
+
+DL_COLD int esp_sdr_mib_decode(const uint32_t* words, int n, int start, struct esp_sdr_mib* mib)
+{
+	int ret = mib_decode_once(words, n, start, mib, MIB_NORMAL);
+#if CONFIG_LTE_PHY_ANY_CELL
+	/* SFBC-FSTD (36.211 6.3.4.3): pairs alternate between ports 0/2 and 1/3.
+	 * Preserve both legacy attempts; only retry with the later pilots on a miss. */
+	for (int mode = MIB_FSTD; !ret && mode <= MIB_SMOOTH; mode++) {
+		if (mode == MIB_SMOOTH && !mib_has_pilots(n, start)) break;
+		ret = mib_decode_once(words, n, start, mib, mode);
+		if (ret == 1 && (mib->ports != 4 || (mode == MIB_SMOOTH && mib->nprb < 0))) {
+			memset(mib, 0, sizeof(*mib));
+			ret = 0;
+		}
+	}
+#endif
+	return ret;
 }
 
 /* C-RNTI DCI 1A/2 and TM4 PDSCH: shares the static helpers above. */
