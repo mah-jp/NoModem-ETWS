@@ -218,6 +218,46 @@ bool etws_rx_is_watch_active(const etws_rx_ctx_t *ctx, int64_t now_ms)
 		now_ms < ctx->sib12_watch_until_ms);
 }
 
+bool etws_rx_ingest_paging_pdu(etws_rx_ctx_t *ctx, uint8_t *pdu_buf, size_t buf_cap,
+			       int rx_len, int64_t now_ms)
+{
+	/* Privacy by design (Radio Act Article 59): extract only cell-wide broadcast
+	 * indicators (sysInfoMod / ETWS / CMAS), emit zero logs or external frames,
+	 * and immediately zero-scrub the entire raw PCCH buffer regardless of outcome
+	 * (including CRC-failed PDSCH writes where rx_len <= 0). */
+	bool indicated = false;
+	if (ctx && pdu_buf && rx_len > 0 && (size_t)rx_len <= buf_cap) {
+		etws_paging_t pg;
+		if (etws_decode_paging(pdu_buf, (size_t)rx_len, &pg) == 0 && pg.valid) {
+			ctx->stats.paging_decoded++;
+			if (pg.system_info_modification) {
+				ctx->need_sib1_refresh = true;
+			}
+			if (pg.etws_indication) {
+				ctx->stats.etws_indications++;
+				indicated = true;
+				ctx->sib10_watch_until_ms = now_ms + 5000;
+				ctx->sib11_watch_until_ms = now_ms + 10000;
+				if (!ctx->si.has_sib10 || !ctx->si.has_sib11) {
+					ctx->need_sib1_refresh = true;
+				}
+			}
+			if (pg.cmas_indication) {
+				indicated = true;
+				ctx->sib12_watch_until_ms = now_ms + 10000;
+				if (!ctx->si.has_sib12) {
+					ctx->need_sib1_refresh = true;
+				}
+			}
+		}
+		etws_secure_zero(&pg, sizeof(pg));
+	}
+	if (pdu_buf && buf_cap > 0U) {
+		etws_secure_zero(pdu_buf, buf_cap);
+	}
+	return indicated;
+}
+
 void etws_rx_get_stats(const etws_rx_ctx_t *ctx, etws_rx_stats_t *out)
 {
 	if (!ctx || !out) return;
@@ -615,7 +655,7 @@ int etws_rx_poll(etws_rx_ctx_t *ctx, int32_t khz, const struct cell *c, int64_t 
 	static const uint8_t fdd_pos[4] = {9, 4, 5, 0};
 	static const uint8_t tdd_pos[4] = {0, 5, 1, 6};
 	const uint8_t *po_list = (ctx->layout == CS_TDD_NORMAL) ? tdd_pos : fdd_pos;
-	uint8_t payload[512];
+	uint8_t payload[512] = {0};
 	bool indicated = false;
 
 	for (int k = 0; k < 4 && mono_ms_now() + 25 < deadline_ms; k++) {
@@ -628,32 +668,8 @@ int etws_rx_poll(etws_rx_ctx_t *ctx, int32_t khz, const struct cell *c, int64_t 
 		ctx->stats.paging_attempts++;
 		int len = rx_common_sf(ctx, frame_start, &wide, 10, sf, sf, 0xFFFEU, 0,
 				       &b, payload, sizeof(payload), deadline_cycles);
-		if (len > 0) {
-			etws_paging_t pg;
-			if (etws_decode_paging(payload, (size_t)len, &pg) == 0 && pg.valid) {
-				ctx->stats.paging_decoded++;
-				if (pg.system_info_modification) {
-					ctx->need_sib1_refresh = true;
-				}
-				if (pg.etws_indication) {
-					ctx->stats.etws_indications++;
-					indicated = true;
-					now_ms = mono_ms_now();
-					ctx->sib10_watch_until_ms = now_ms + 5000;
-					ctx->sib11_watch_until_ms = now_ms + 10000;
-					if (!ctx->si.has_sib10 || !ctx->si.has_sib11) {
-						ctx->need_sib1_refresh = true;
-					}
-				}
-				if (pg.cmas_indication) {
-					indicated = true;
-					now_ms = mono_ms_now();
-					ctx->sib12_watch_until_ms = now_ms + 10000;
-					if (!ctx->si.has_sib12) {
-						ctx->need_sib1_refresh = true;
-					}
-				}
-			}
+		if (etws_rx_ingest_paging_pdu(ctx, payload, sizeof(payload), len, mono_ms_now())) {
+			indicated = true;
 		}
 	}
 	ctx->po_rot_idx = (ctx->po_rot_idx + 1U) % 4U;

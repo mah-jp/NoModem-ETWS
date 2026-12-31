@@ -8,6 +8,9 @@
 > `apps/cell_scan` はリンク後チェック（`apps/cell_scan/no_tx.cmake`）により `esp_sdr_dac_*` / `esp_sdr_tx_*` / `lte20_ul_*` 等の **LTE 送信シンボルを含まない受信専用設計** ですが、`esp_sdr_init()`（`components/esp_sdr/src/esp_sdr.c`）は起動時に `esp_phy_enable(PHY_MODEM_WIFI)` を呼び出し、`components/lte_netif/sdkconfig.lte` で `CONFIG_ESP_PHY_RF_CAL_FULL=y` が指定されています。
 > そのため **Wi-Fi 送信機能を無効にした状態（案B）であっても、起動時のフル RF キャリブレーションで 2.4 GHz 帯の信号が放射される可能性があります。**
 > **Seeed Studio XIAO ESP32S3 Plus には、技適範囲内である同梱純正 FPC アンテナ（ペラペラアンテナ）をそのまま装着してください。** 無印 XIAO ESP32C3/S3 向け 2.4 GHz ロッドアンテナは使用しないでください。
+>
+> **🔒 通信の秘密（電波法第59条）への配慮（PagingRecord 即時破棄・非出力設計）**
+> `P-RNTI (0xFFFE)` の `Paging` メッセージにはセル共通の緊急・報知フラグ（`etws-Indication` / `cmas-Indication-r9` / `systemInfoModification`）と個別端末宛ての `PagingRecord`（`S-TMSI` / `IMSI`）が平文で同居しています。`apps/cell_scan` では `etws_decode_paging()` がセル共通フラグのみを抽出し、`PagingRecord` は UPER ビット走査時に変数へ格納せず即座に読み飛ばします（`etws_paging_t` にレコード有無フラグも持たせません）。また `etws_rx_ingest_paging_pdu()` で復号直後にスタック上の生 `Paging` PDU バッファ全体を `etws_secure_zero()` でゼロ消去しており、個別識別子や生 `Paging` データをシリアル・UART・Wi-Fi / Home Assistant・NVS へ出力・記録することは一切ありません。
 
 ---
 

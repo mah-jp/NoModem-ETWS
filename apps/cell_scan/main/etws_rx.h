@@ -112,6 +112,13 @@ bool etws_rx_resolve_frame_sfn(const etws_rx_ctx_t *ctx,
 /* True when a Paging indication or SI valueTag update has opened an active ETWS/CMAS SI watch window. */
 bool etws_rx_is_watch_active(const etws_rx_ctx_t *ctx, int64_t now_ms);
 
+/* Decode cell-wide ETWS/CMAS/sysInfoMod indicators from a received PCCH Paging transport block,
+ * update receiver stats and SI watch windows, and unconditionally zero-scrub pdu_buf (buf_cap bytes)
+ * via etws_secure_zero() before returning so subscriber PagingRecords never linger in RAM.
+ * Returns true if an ETWS or CMAS indication was present in a valid Paging PDU. */
+bool etws_rx_ingest_paging_pdu(etws_rx_ctx_t *ctx, uint8_t *pdu_buf, size_t buf_cap,
+			       int rx_len, int64_t now_ms);
+
 void etws_rx_get_stats(const etws_rx_ctx_t *ctx, etws_rx_stats_t *out);
 
 #ifdef __cplusplus

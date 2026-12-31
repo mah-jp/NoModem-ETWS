@@ -39,6 +39,10 @@ This repository is based on [jonathanmuller/NoModem](https://github.com/jonathan
 
 Although `apps/cell_scan` contains zero LTE transmit symbols, `esp_sdr_init()` executes a full 2.4 GHz Wi-Fi PHY RF calibration at boot. In Japan, **always attach the bundled genuine FPC antenna certified with `Seeed Studio XIAO ESP32S3 Plus`** (do not attach external 2.4 GHz rod antennas intended for non-Plus XIAO C3/S3 boards), and always comply with your local radio regulations.
 
+### Communications Secrecy & Privacy by Design (Japan Radio Act Article 59)
+
+LTE `Paging` messages (`P-RNTI = 0xFFFE`) multiplex cell-wide flags (`etws-Indication` / `cmas-Indication-r9` / `systemInfoModification`) together with subscriber-specific `PagingRecord` entries (`S-TMSI` / `IMSI`) in cleartext. In this implementation, **`etws_decode_paging()` extracts only the cell-wide broadcast indicators** and skips `PagingRecord` bits in place without decoding, storing, or exposing even record presence in `etws_paging_t`. Immediately afterward (including on CRC-failed or malformed receptions), `etws_rx_ingest_paging_pdu()` scrubs the transient stack PDU buffer with `etws_secure_zero()`. Subscriber identifiers and raw `Paging` PDUs are never logged, saved, or transmitted over serial, UART, Wi-Fi / Home Assistant, or NVS.
+
 ### 3 Hardware Damage Prevention Rules
 
 1. **Never plug the `M5STACK-U132` buzzer directly into the `U006` hub with a standard 4-wire Grove cable.**  

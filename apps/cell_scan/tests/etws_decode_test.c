@@ -45,7 +45,7 @@ static void test_paging_vectors(void)
 	 */
 	size_t len = unhex("10", buf, sizeof(buf));
 	TEST_CHECK(etws_decode_paging(buf, len, &p) == 0);
-	TEST_CHECK(p.valid && !p.has_paging_records && !p.system_info_modification);
+	TEST_CHECK(p.valid && !p.system_info_modification);
 	TEST_CHECK(p.etws_indication && !p.cmas_indication);
 
 	/*
@@ -60,7 +60,7 @@ static void test_paging_vectors(void)
 	 */
 	len = unhex("708a5123456781944010123456789080", buf, sizeof(buf));
 	TEST_CHECK(etws_decode_paging(buf, len, &p) == 0);
-	TEST_CHECK(p.valid && p.has_paging_records && p.system_info_modification);
+	TEST_CHECK(p.valid && p.system_info_modification);
 	TEST_CHECK(p.etws_indication && !p.cmas_indication);
 
 	/*
@@ -75,8 +75,29 @@ static void test_paging_vectors(void)
 	 */
 	len = unhex("0e05bd5b00", buf, sizeof(buf));
 	TEST_CHECK(etws_decode_paging(buf, len, &p) == 0);
-	TEST_CHECK(p.valid && !p.has_paging_records && !p.system_info_modification);
+	TEST_CHECK(p.valid && !p.system_info_modification);
 	TEST_CHECK(!p.etws_indication && p.cmas_indication);
+
+	/*
+	 * Vector P4: PagingRecordList (s-TMSI + 15-digit IMSI) +
+	 *            Paging-v890-IEs (lateExt=0, v920=1) +
+	 *            Paging-v920-IEs (cmas-Indication-r9=true, v1130=0)
+	 *   -> 488a51234567819440101234567890b0
+	 */
+	len = unhex("488a51234567819440101234567890b0", buf, sizeof(buf));
+	TEST_CHECK(etws_decode_paging(buf, len, &p) == 0);
+	TEST_CHECK(p.valid && !p.system_info_modification);
+	TEST_CHECK(!p.etws_indication && p.cmas_indication);
+
+	/*
+	 * Vector P5: subscriber-only PagingRecordList (s-TMSI + 15-digit IMSI),
+	 *            no sysInfoMod, no etws-Indication, no v890 extension
+	 *   -> 408a5123456781944010123456789080
+	 */
+	len = unhex("408a5123456781944010123456789080", buf, sizeof(buf));
+	TEST_CHECK(etws_decode_paging(buf, len, &p) == 0);
+	TEST_CHECK(p.valid && !p.system_info_modification);
+	TEST_CHECK(!p.etws_indication && !p.cmas_indication);
 
 	/* Negative / malformed / truncated Paging PDUs */
 	TEST_CHECK(etws_decode_paging(NULL, 1, &p) < 0);
@@ -94,6 +115,12 @@ static void test_paging_vectors(void)
 
 	/* Truncated P3 prefixes */
 	len = unhex("0e05bd5b00", buf, sizeof(buf));
+	for (size_t prefix = 0; prefix < len; prefix++) {
+		TEST_CHECK(etws_decode_paging(buf, prefix, &p) < 0);
+	}
+
+	/* Truncated P4 prefixes */
+	len = unhex("488a51234567819440101234567890b0", buf, sizeof(buf));
 	for (size_t prefix = 0; prefix < len; prefix++) {
 		TEST_CHECK(etws_decode_paging(buf, prefix, &p) < 0);
 	}
@@ -864,9 +891,73 @@ static void test_resolve_frame_sfn(void)
 	TEST_EQ_U32((uint32_t)out_sfn, 123U);
 }
 
+static bool buf_is_all_zero(const volatile uint8_t *buf, size_t len)
+{
+	for (size_t i = 0; i < len; i++) {
+		if (buf[i] != 0U) return false;
+	}
+	return true;
+}
+
+static void test_paging_privacy_scrub(void)
+{
+	uint8_t scratch[32];
+	memset(scratch, 0x5A, sizeof(scratch));
+	etws_secure_zero(NULL, 0U);
+	etws_secure_zero(NULL, 16U);
+	etws_secure_zero(scratch, 0U);
+	TEST_CHECK(scratch[0] == 0x5AU);
+	etws_secure_zero(scratch, sizeof(scratch));
+	TEST_CHECK(buf_is_all_zero(scratch, sizeof(scratch)));
+
+	etws_rx_ctx_t ctx;
+	etws_rx_init(&ctx, NULL);
+	uint8_t pdu_buf[512];
+
+	/* Subscriber-only Paging (Vector P5): decoded, zero indications, full buffer scrubbed */
+	memset(pdu_buf, 0xA5, sizeof(pdu_buf));
+	size_t len = unhex("408a5123456781944010123456789080", pdu_buf, sizeof(pdu_buf));
+	TEST_CHECK(!etws_rx_ingest_paging_pdu(&ctx, pdu_buf, sizeof(pdu_buf), (int)len, 1000));
+	TEST_EQ_U32(ctx.stats.paging_decoded, 1U);
+	TEST_EQ_U32(ctx.stats.etws_indications, 0U);
+	TEST_CHECK(!ctx.need_sib1_refresh);
+	TEST_CHECK(!etws_rx_is_watch_active(&ctx, 1000));
+	TEST_CHECK(buf_is_all_zero(pdu_buf, sizeof(pdu_buf)));
+
+	/* Mixed ETWS Paging (Vector P2): indications extracted, subscriber records discarded & scrubbed */
+	memset(pdu_buf, 0xA5, sizeof(pdu_buf));
+	len = unhex("708a5123456781944010123456789080", pdu_buf, sizeof(pdu_buf));
+	TEST_CHECK(etws_rx_ingest_paging_pdu(&ctx, pdu_buf, sizeof(pdu_buf), (int)len, 2000));
+	TEST_EQ_U32(ctx.stats.paging_decoded, 2U);
+	TEST_EQ_U32(ctx.stats.etws_indications, 1U);
+	TEST_CHECK(ctx.need_sib1_refresh);
+	TEST_CHECK(ctx.sib10_watch_until_ms == 7000);
+	TEST_CHECK(ctx.sib11_watch_until_ms == 12000);
+	TEST_CHECK(buf_is_all_zero(pdu_buf, sizeof(pdu_buf)));
+
+	/* Mixed CMAS Paging (Vector P4): CMAS indication extracted after skipping records, scrubbed */
+	memset(pdu_buf, 0xA5, sizeof(pdu_buf));
+	len = unhex("488a51234567819440101234567890b0", pdu_buf, sizeof(pdu_buf));
+	TEST_CHECK(etws_rx_ingest_paging_pdu(&ctx, pdu_buf, sizeof(pdu_buf), (int)len, 3000));
+	TEST_EQ_U32(ctx.stats.paging_decoded, 3U);
+	TEST_CHECK(ctx.sib12_watch_until_ms == 13000);
+	TEST_CHECK(buf_is_all_zero(pdu_buf, sizeof(pdu_buf)));
+
+	/* CRC-fail / error / malformed / oversized cases still unconditionally scrub pdu_buf */
+	const int bad_lens[4] = {0, -EIO, 8, 513};
+	for (size_t i = 0; i < sizeof(bad_lens) / sizeof(bad_lens[0]); i++) {
+		memset(pdu_buf, 0xA5, sizeof(pdu_buf));
+		(void)unhex("708a5123456781944010123456789080", pdu_buf, sizeof(pdu_buf));
+		TEST_CHECK(!etws_rx_ingest_paging_pdu(&ctx, pdu_buf, sizeof(pdu_buf), bad_lens[i], 4000));
+		TEST_EQ_U32(ctx.stats.paging_decoded, 3U);
+		TEST_CHECK(buf_is_all_zero(pdu_buf, sizeof(pdu_buf)));
+	}
+}
+
 int main(void)
 {
 	test_paging_vectors();
+	test_paging_privacy_scrub();
 	test_sib1_schedules();
 	test_system_information_vectors();
 	test_engine_dedup_reassembly_timeout();

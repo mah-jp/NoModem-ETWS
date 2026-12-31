@@ -34,6 +34,10 @@
 
 `apps/cell_scan` は LTE 送信シンボルを含まない受信専用設計ですが、起動時の `esp_sdr_init()` で 2.4 GHz Wi-Fi PHY のフル RF キャリブレーションが実行されます。そのため **Seeed Studio XIAO ESP32S3 Plus には、技適範囲内の同梱純正 FPC アンテナを必ず装着** してください（無印 C3/S3 向け 2.4 GHz ロッドアンテナは使用しないでください）。
 
+### 通信の秘密への配慮（電波法第59条・PagingRecord 即時破棄設計）
+
+`P-RNTI (0xFFFE)` の `Paging` メッセージには、セル共通の `etws-Indication` / `cmas-Indication-r9` / `systemInfoModification` フラグと、個別加入者端末を呼び出す `PagingRecord`（`S-TMSI` / `IMSI`）が平文で同居しています。本実装では、**`etws_decode_paging()` がセル共通の緊急・報知フラグのみを抽出** し、`PagingRecord` は UPER ビット走査時に変数へ格納せず即座に読み飛ばします（`etws_paging_t` にレコード有無フラグすら保持しません）。さらに `etws_rx_ingest_paging_pdu()` で復号直後にスタック上の生 `Paging` PDU バッファ全体を `etws_secure_zero()` でゼロ消去しており、個別識別子や生 `Paging` データをシリアル・UART・Wi-Fi / Home Assistant・NVS へ出力・記録することは一切ありません。
+
 ### ハードウェア破損防止 3 原則
 
 1. **`M5STACK-U132` ブザーを通常 Grove ケーブルで `U006` ハブに直挿ししない**  

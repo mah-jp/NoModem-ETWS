@@ -31,9 +31,12 @@ typedef enum {
 	ETWS_CAT_CMAS,               /* SIB12 0x1112..0x112F */
 } etws_category_t;
 
+/* Cell-wide broadcast indicators extracted from PCCH Paging (3GPP TS 36.331).
+ * To uphold communications secrecy (Japan Radio Act Article 59), individual
+ * subscriber PagingRecords (S-TMSI / IMSI) and even pagingRecordList presence
+ * are deliberately never decoded, stored, or exposed here. */
 typedef struct {
 	bool valid;
-	bool has_paging_records;
 	bool system_info_modification;
 	bool etws_indication;
 	bool cmas_indication;
@@ -131,8 +134,14 @@ typedef struct {
 	uint32_t dup_dropped_count;
 } etws_engine_t;
 
-/* Decode PCCH-Message (3GPP TS 36.331 UPER). Returns 0 on success, -EINVAL/-EBADMSG/-ENOTSUP on error. */
+/* Decode PCCH-Message (3GPP TS 36.331 UPER) for cell-wide flags only.
+ * Skips subscriber PagingRecords (S-TMSI / IMSI) in place without retaining
+ * or logging them. Returns 0 on success, -EINVAL/-EBADMSG/-ENOTSUP on error. */
 int etws_decode_paging(const uint8_t *pdu, size_t len, etws_paging_t *out);
+
+/* Overwrite transient sensitive buffers (e.g. raw PCCH Paging transport blocks)
+ * with zeros using volatile byte stores so the compiler cannot optimize it out. */
+void etws_secure_zero(void *buf, size_t len);
 
 /* Decode BCCH-DL-SCH SystemInformation (3GPP TS 36.331 UPER) for SIB10, SIB11, SIB12-r9.
  * Cleanly skips SIB16-v1130 and other open-type extensions.

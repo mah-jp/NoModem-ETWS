@@ -107,6 +107,15 @@ static void skip_sequence_extensions(struct per_reader *r)
 	}
 }
 
+void etws_secure_zero(void *buf, size_t len)
+{
+	if (!buf || len == 0U) return;
+	volatile uint8_t *p = (volatile uint8_t *)buf;
+	while (len-- > 0U) {
+		*p++ = 0U;
+	}
+}
+
 int etws_decode_paging(const uint8_t *pdu, size_t len, etws_paging_t *out)
 {
 	if (!pdu || !out || len == 0 || len > SIZE_MAX / 8U) return -EINVAL;
@@ -124,6 +133,13 @@ int etws_decode_paging(const uint8_t *pdu, size_t len, etws_paging_t *out)
 	if (r.invalid) return -EBADMSG;
 
 	if (has_rec_list) {
+		/* Communications secrecy (Japan Radio Act Article 59):
+		 * In 3GPP TS 36.331 UPER, Paging-v890-IEs / Paging-v920-IEs (cmas-Indication-r9)
+		 * follow the variable-length pagingRecordList, so the bit cursor must step past
+		 * each entry. Individual PagingUE-Identity values (s-TMSI 40 bits and IMSI BCD
+		 * nibbles) and cn-Domain are discarded in place without being stored in any
+		 * variable or struct. Raw Paging PDUs and subscriber identifiers must never be
+		 * logged or transmitted over serial, UART, NVS, or network interfaces. */
 		unsigned count = (unsigned)read_bits(&r, 4) + 1U; /* 1..16 */
 		for (unsigned i = 0; i < count && !r.invalid; i++) {
 			bool has_rec_ext = read_bits(&r, 1) != 0;
@@ -165,7 +181,6 @@ int etws_decode_paging(const uint8_t *pdu, size_t len, etws_paging_t *out)
 	}
 
 	out->valid = true;
-	out->has_paging_records = has_rec_list;
 	out->system_info_modification = has_sys_mod;
 	out->etws_indication = has_etws;
 	return 0;
